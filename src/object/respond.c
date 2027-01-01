@@ -16,6 +16,7 @@ static bool listed(const String *key, const char *list)
 
 static bool known(rn_State *L, Value recv, String *key, bool priv)
 {
+    if (obj_reflects(recv, key)) return true;
     if (recv.type == RN_ARRAY && rn_name_is(key, "deconstruct")) return true;
     if (recv.type == RN_HASH && rn_name_is(key, "deconstruct_keys")) return true;
     if (listed(key, "class nil? ! itself is_a? kind_of? instance_of? == != === equal? eql? <=> "
@@ -72,7 +73,14 @@ bool obj_response(RN_METHOD_ARGS)
     Class *owner;
     Value method;
     if (obj_lookup(L, recv, key, &owner, &method)) {
-        *out = rn_bool(rn_truthy(method));
+        bool visible = rn_truthy(method);
+        if (visible && !priv && obj_method_private(key, method)) {
+            Hash *singleton = recv.type == RN_CLASS ? owner->singleton :
+                              recv.type == RN_OBJECT ? recv.as.instance->singleton : NULL;
+            if (singleton && key->len >= 64 && !rn_charge(L, key->len / 64)) return false;
+            visible = rn_truthy(rn_table_get(singleton, key));
+        }
+        *out = rn_bool(visible);
         return true;
     }
     if (L->status != RN_OK) return false;

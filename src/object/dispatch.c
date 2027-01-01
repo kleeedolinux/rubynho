@@ -133,6 +133,7 @@ static bool dispatch_builtin(RN_METHOD_ARGS)
     if (rn_name_is(name, "respond_to?")) TRY(obj_response);
     TRY(rn_core_method);
     TRY(basic);
+    TRY(obj_reflection);
 #undef TRY
     return missing(L, recv, name, argc, argv, block, out);
 }
