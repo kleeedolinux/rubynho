@@ -1,0 +1,102 @@
+# Rubynho bytecode
+
+Use bytecode to compile Ruby once and load it into fresh Rubynho states. An
+image contains instructions, source locations, names and literal constants.
+Loading requires no source text or parser. Executing the loaded function
+defines its classes and methods in the receiving state.
+
+**Load only trusted images from a compatible build.** Treat them as executable
+code. The checksum detects accidental corruption and provides no authentication.
+The loader checks the format, lengths, function nesting and bytecode structure.
+These checks cannot establish the origin or behavior of a program.
+
+## Embedding
+
+Compile with `rn_loadbuffer` or `rn_loadstring`. A successful load leaves one
+compiled function on the stack. `rn_dump` accepts its stack index, including
+negative indices, and preserves the stack. A file writer can use standard C.
+
+```c
+#include <stdio.h>
+#include "rubynho.h"
+
+static bool write_chunk(void *file, const void *bytes, size_t len)
+{
+    return fwrite(bytes, 1, len, file) == len;
+}
+
+bool compile_to(rn_State *L, const char *source, FILE *file)
+{
+    if (rn_loadstring(L, source) != RN_OK) return false;
+    bool ok = rn_dump(L, -1, write_chunk, file);
+    rn_pop(L, 1);
+    return ok;
+}
+```
+
+Open the file in binary mode, check the final flush and close results, and
+discard any partial output after failure. The writer can be called repeatedly.
+It borrows each span only for the duration of the call. Return false to
+abort. The callback must not reenter its state. Binary output goes directly
+to this callback and is separate from the Ruby output quota.
+
+Pass the complete file to `rn_loadbytecode(L, bytes, len)`. On success
+it pushes a function and returns `RN_OK`. The input can be released immediately.
+Use `rn_pcall(L, 0)` to execute it. An unsuccessful load leaves the stack
+unchanged. Inspect `rn_lasterror(L)` before another load or protected call.
+
+The image limit is 64 MiB including framing. Host memory and instruction
+budgets apply, and verification needs temporary workspace. A malformed
+image reports `RN_BYTECODE`. Exhaustion reports `RN_MEMORY` or `RN_LIMIT`.
+Invalid API arguments and a rejected writer callback report `RN_API`.
+An attempt to dump a value of the wrong type reports `RN_TYPE`.
+
+## Version 1 format
+
+All multibyte fields use little-endian order with no padding. Strings are a
+32-bit byte length followed by that many bytes. Literal strings can contain
+NUL bytes. Function and source names cannot.
+
+1. Eight header bytes, `52 4e 59 42 01 00 00 00`.
+2. One source name shared by the entire function tree.
+3. One root function record.
+4. An unsigned 64-bit FNV-1a checksum over all preceding bytes. No trailing data.
+
+A function starts with its name and a flags byte. Bits zero through five
+denote an ordinary block, captured locals, a rest parameter, keyword
+parameters, required keywords and keyword rejection. The other bits must
+be zero. Six unsigned 32-bit fields follow in order.
+
+| Field | Meaning |
+| --- | --- |
+| locals | Local slot count |
+| arity | Positional parameter slots |
+| min_arity | Required positional parameters |
+| post_count | Trailing positional parameters |
+| count | Instruction count |
+| const_count | Constant count |
+
+The instruction stream precedes the constant pool. Each 12-byte instruction
+stores opcode and flags as bytes, operand B as a 16-bit integer, operand A
+and source line as 32-bit integers. Opcode numbers and operand meanings
+follow [the instruction definitions](../src/bytecode.h). Branch targets
+are absolute instruction indices within their function.
+
+| Tag | Payload |
+| --- | --- |
+| 0, 1, 2 | nil, false, true respectively, no payload |
+| 3 | Signed 64-bit two's complement integer |
+| 4 | IEEE 754 binary64 float, excluding NaNs |
+| 5, 6 | String or symbol respectively |
+| 7, 8 | Positive or negative large integer. A 32-bit count followed by 32-bit magnitude limbs, least significant first |
+| 9 | Nested function record |
+| 10 | Receiving state's root Object class, no payload |
+| 11 | Shared source name, no payload |
+| 12 | Frozen string |
+
+Large integers must use the shortest limb sequence and exceed the signed
+64-bit range. The loader reconstructs strings, integer hashes, nested
+functions and the root class reference. Machine code, process pointers,
+dispatch caches, live closures, globals and registered C functions stay
+in their original state. Register required native methods in the target
+state before execution. Rebuild images when the format version changes.
