@@ -4,7 +4,7 @@ Rubynho is an embeddable Ruby runtime written in C11. It has its own lexer,
 compiler, bytecode VM, garbage collector and loop JIT. The library builds
 without Ruby, mruby, Lua, LLVM or a package manager.
 
-**0.1.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
+**0.2.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
 library deliberately leaves host I/O and process control to the embedder.
 
 ## Run Ruby
@@ -66,6 +66,7 @@ build/host
 
 - [Register a checked C function](examples/embed.c) with `rn_register`.
 - [Set limits and reuse compiled code](examples/sandbox.c) with `rn_loadstring` and `rn_pcall`.
+- [Pass Ruby keywords](docs/api.md#passing-ruby-keywords) with `rn_pcallkw` and `rn_callmethodkw`.
 - [Read the API guide](docs/api.md) for callback frames, conversions,
   containers, globals, persistent references and errors.
 
@@ -94,7 +95,7 @@ OS limits. See [sandbox guarantees and limitations](docs/sandbox.md).
 | Mode | Behavior |
 | --- | --- |
 | `--no-jit` | Checked bytecode interpreter |
-| `--jit` (default) | Compiles eligible hot integer loops into specialized operations executed by portable C |
+| `--jit` (default) | Compiles eligible hot integer loops and array accesses into specialized operations executed by portable C |
 | `--native-jit` | Allows native AArch64 or x86-64 code on supported hosts, with portable and interpreter fallback |
 
 The [JIT](docs/jit.md) checks input types, arithmetic overflow and the
@@ -102,6 +103,7 @@ remaining instruction budget. Native code pages transition from writable
 to executable. Compile with `-DRN_NO_NATIVE_JIT` to omit executable mappings.
 
 The non-moving mark-and-sweep collector traces cycles without recursion.
+It can reuse storage for short-lived arrays within the state memory limit.
 Methods with no captured locals use the VM stack. The default stack holds
 2,048 values. `make tiny` produces a size-optimized build in `build/tiny`
 with 256 slots and native code generation disabled.
@@ -110,19 +112,22 @@ with 256 slots and native code generation disabled.
 
 Supported features include classes and modules, closures, blocks, exceptions,
 ranges, hashes, mutable strings, arbitrary-precision integer promotion and
-selected Enumerable methods. Ruby 4 examples include leading logical
-operators, `rfind`, string strip selectors, `Math.log1p` and `Math.expm1`.
+selected Enumerable methods. The compiler distinguishes `f({x: 1})` from
+`f(x: 1)` through ordinary calls, splats, forwarding, blocks and `super`.
+Ruby 4 examples include leading logical operators, `rfind`, string strip
+selectors, `Math.log1p` and `Math.expm1`.
 
-The [compatibility suite](tests/compat/README.md) checks 88 selected scripts
+The [compatibility suite](tests/compat/README.md) checks 110 selected scripts
 against outputs verified with CRuby 4.0.10. This is a regression suite.
 It does not establish full Ruby 4 conformance. `RUBY_ENGINE` reports
 `rubynho`, `RUBY_ENGINE_VERSION` reports the runtime release, and
 `RUBY_VERSION` describes the language target.
 
 Known gaps include regular expressions, complete Unicode handling, advanced
-pattern matching, keyword and positional hash distinctions, reflection,
-some exception and Enumerator behavior, the standard library, gems and the
-CRuby extension ABI. There is no native extension loader or guest `require`.
+pattern matching and reflection. Some argument forwarding, exception and
+Enumerator behavior also differs. The standard library, gems and the CRuby
+extension ABI are unavailable. There is no native extension loader or guest
+`require`.
 
 ## Verify and measure
 
@@ -131,20 +136,27 @@ CRuby extension ABI. There is no native extension loader or guest `require`.
 | `make test` | C tests, embedding examples, CLI and all selected Ruby cases |
 | `make sanitize` | Test suite with AddressSanitizer and UndefinedBehaviorSanitizer |
 | `make stress` | Sanitizers with frequent GC and executable mappings disabled |
+| `make watchdog` | POSIX thread cancellation and VM recovery |
 | `RUBY4=/path/to/ruby make compat` | Recheck expected outputs using an installed Ruby 4 interpreter |
 | `RN_COMPAT_NATIVE=1 make compat` | Compare native-enabled execution with the interpreter |
 | `NATIVE=1 make bench` | Compare all execution modes and an optional mruby executable |
+| `BASELINE=/path/to/old/rubynho make bench` | Alternate two builds on the same inputs with default JIT settings |
 
 The [benchmark guide](bench/README.md) explains checksums, timing and how
 to supply a reference executable. Results depend strongly on the workload.
 
 ### Measured on macOS arm64
 
-The default JIT ran the integer loop in **6.64 ms** and the branch loop
-in **42.43 ms**. mruby 3.4.0 took 92.33 ms and 141.06 ms respectively.
-mruby was faster on recursion, dispatch, arrays, allocation and strings.
-See [all eight measurements and the backend used](bench/README.md#sample-measurements-for-010).
+In [paired trials](bench/README.md#paired-measurements-for-020) against
+0.1.0, Rubynho 0.2.0 ran the array workload **7.6× faster** and the branch
+workload **3.2× faster**. The integer loop took 3.7% longer. Each number
+compares the median of 21 runs with the default JIT.
 
-A fresh default state used 46,008 tracked bytes. The compact build completed
-the 100,000-array workload under a 32 KiB VM limit, peaking at 27,307 tracked
-bytes. These are VM allocation counts, excluding host and OS overhead.
+The earlier [mruby 3.4.0 comparison](bench/README.md#sample-measurements-for-010)
+used Rubynho 0.1.0. That build ran the integer and branch loops faster
+than mruby. mruby was faster on recursion, dispatch, arrays, allocation
+and strings.
+
+A fresh 0.2.0 state used 46,016 tracked bytes. The compact build completed
+the 100,000-array workload under a 32 KiB VM limit, peaking at 27,323 tracked
+bytes. These counts exclude host and OS overhead.
