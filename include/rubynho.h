@@ -1,0 +1,134 @@
+#ifndef RUBYNHO_H
+#define RUBYNHO_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RN_VERSION "0.1.0"
+typedef struct rn_State rn_State;
+typedef enum {
+    RN_OK, RN_SYNTAX, RN_RUNTIME, RN_TYPE, RN_ARGUMENT, RN_NAME,
+    RN_RANGE, RN_ZERO_DIVISION, RN_LIMIT, RN_MEMORY, RN_API, RN_KEY, RN_INDEX
+} rn_Status;
+typedef enum {
+    RN_NONE = -1, RN_NIL, RN_BOOL, RN_INTEGER, RN_FLOAT, RN_STRING,
+    RN_SYMBOL, RN_ARRAY, RN_HASH, RN_RANGE_VALUE, RN_CLASS, RN_OBJECT,
+    RN_FUNCTION, RN_NATIVE, RN_PROC, RN_BIGINT, RN_ENV
+} rn_Type;
+
+/* Callbacks see their own arguments from index 1. Return 0 or 1 results, or rn_error(). */
+typedef int (*rn_CFunction)(rn_State *L);
+/* The writer borrows its bytes until return and must not reenter the state. */
+typedef void (*rn_Writer)(void *data, const char *bytes, size_t length);
+/* Initialize with rn_default_config(). Zero limits select the defaults.
+ * A null writer discards output. Context pointers remain host-owned. */
+typedef struct {
+    size_t memory_limit;
+    uint64_t instruction_limit;
+    bool jit;
+    bool native_jit;
+    size_t output_limit;
+    unsigned call_limit;
+    rn_Writer write;
+    void *write_data;
+    void *userdata; /* Host-owned context shared by native functions. */
+} rn_Config;
+typedef struct {
+    size_t memory_used, peak_memory, collections;
+    uint64_t instructions, jit_compiles, jit_entries, jit_exits, jit_native_entries;
+} rn_Stats;
+
+/* Each state is isolated. Use it from one thread at a time. */
+rn_Config rn_default_config(void);
+rn_State *rn_newstate(const rn_Config *config);
+rn_State *rn_open(void);
+void *rn_userdata(const rn_State *L);
+void rn_close(rn_State *L);
+void rn_gc(rn_State *L);
+rn_Stats rn_stats(const rn_State *L);
+/* The only operation allowed from another thread. Keep L alive until the
+ * caller has finished. true requests cancellation until explicitly cleared. */
+void rn_interrupt(rn_State *L, bool requested);
+void rn_setjit(rn_State *L, bool enabled);
+/* Diagnostics belong to the state and change on the next load or call. */
+const char *rn_lasterror(const rn_State *L);
+rn_Status rn_status(const rn_State *L);
+void rn_clearerror(rn_State *L);
+int rn_error(rn_State *L, const char *message);
+
+/* A successful load pushes a callable. A protected call consumes callable
+ * and arguments and leaves one result. Evaluation combines both operations.
+ * A failed call consumes its operands when the stack shape is valid.
+ * rn_callmethod takes a receiver in place of the callable. */
+rn_Status rn_loadbuffer(rn_State *L, const char *source, size_t len, const char *name);
+rn_Status rn_loadstring(rn_State *L, const char *source);
+rn_Status rn_pcall(rn_State *L, int nargs);
+rn_Status rn_eval(rn_State *L, const char *source);
+rn_Status rn_evalbuffer(rn_State *L, const char *source, size_t len, const char *name);
+rn_Status rn_callmethod(rn_State *L, const char *name, int nargs);
+
+/* Indices start at 1. The topmost slot is -1. rn_settop(L, 0) clears the
+ * visible frame. Failure of a boolean mutation leaves stack height unchanged. */
+int rn_gettop(const rn_State *L);
+bool rn_settop(rn_State *L, int index);
+bool rn_pop(rn_State *L, int count);
+bool rn_pushvalue(rn_State *L, int index);
+bool rn_pushnil(rn_State *L);
+bool rn_pushboolean(rn_State *L, bool value);
+bool rn_pushinteger(rn_State *L, int64_t value);
+bool rn_pushnumber(rn_State *L, double value);
+bool rn_pushstring(rn_State *L, const char *value);
+bool rn_pushlstring(rn_State *L, const char *value, size_t len);
+bool rn_pushcfunction(rn_State *L, rn_CFunction fn);
+rn_Type rn_type(const rn_State *L, int index);
+const char *rn_typename(rn_Type type);
+bool rn_toboolean(const rn_State *L, int index);
+int64_t rn_tointeger(const rn_State *L, int index);
+double rn_tonumber(const rn_State *L, int index);
+/* Borrowed bytes expire on mutation, including through a Ruby alias,
+ * when the string leaves the stack, or when the state closes. */
+const char *rn_tolstring(const rn_State *L, int index, size_t *len);
+const char *rn_tostring(const rn_State *L, int index);
+bool rn_isinteger(const rn_State *L, int index);
+bool rn_isnumber(const rn_State *L, int index);
+bool rn_isstring(const rn_State *L, int index);
+bool rn_isnil(const rn_State *L, int index);
+
+/* Checked conversions report RN_TYPE and leave output unchanged on mismatch. */
+bool rn_checkinteger(rn_State *L, int index, int64_t *out);
+bool rn_checknumber(rn_State *L, int index, double *out);
+bool rn_checkstring(rn_State *L, int index, const char **out, size_t *len);
+
+/* References belong to one state. rn_ref retains the indexed value without
+ * popping it. rn_getref pushes the value. rn_unref releases the handle. */
+typedef int64_t rn_Ref;
+#define RN_NOREF INT64_C(0)
+rn_Ref rn_ref(rn_State *L, int index);
+bool rn_getref(rn_State *L, rn_Ref ref);
+bool rn_unref(rn_State *L, rn_Ref ref);
+
+/* Capitalized names access constants. Other names access Ruby globals,
+ * with an optional leading $. A missing unprefixed name can resolve to
+ * a registered function. Getters push one value. Setters consume one. */
+bool rn_register(rn_State *L, const char *name, rn_CFunction fn);
+bool rn_getglobal(rn_State *L, const char *name);
+bool rn_setglobal(rn_State *L, const char *name);
+/* Array keys start at zero. Hash fields are string keys. A setter resolves
+ * the container's stack index before consuming its new value. */
+bool rn_newarray(rn_State *L);
+bool rn_newhash(rn_State *L);
+size_t rn_len(const rn_State *L, int index);
+bool rn_geti(rn_State *L, int index, int64_t key);
+bool rn_seti(rn_State *L, int index, int64_t key);
+bool rn_getfield(rn_State *L, int index, const char *key);
+bool rn_setfield(rn_State *L, int index, const char *key);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
