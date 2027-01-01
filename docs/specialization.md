@@ -77,3 +77,14 @@ Both versions produced the same results and charged the same instruction
 counts. Timing is machine dependent. The checks in `tests/vm/specialize.c`
 cover bytecode stability, quota cutoffs, source lines, stack exhaustion,
 invalid operands and fallback behavior.
+
+## Common built-in calls
+
+A zero-argument send can reuse the name cache after an unmetered lookup
+found no Ruby override for the same receiver class and frozen symbol. The
+interpreter uses this path for small integer `to_s`, string size, byte size,
+emptiness and case conversion, plus array and hash size and emptiness.
+It checks the call-depth budget and preserves the normal character scan
+charges. A registered native function anywhere in the state disables this
+shortcut. Method edits and collection invalidate the cache. The ordinary
+send path handles blocks, keyword calls and overridden methods.

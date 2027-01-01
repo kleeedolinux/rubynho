@@ -11,6 +11,7 @@ static inline bool rn_vm_binary(rn_State *L, Op op, Value a, Value b, Value *out
 }
 
 #include "specialize.h"
+#include "builtins.h"
 
 /* Locals live at stable addresses. Only a lexical reference crosses an
  * environment boundary. The compiler places every captured scope on heap. */
@@ -302,6 +303,20 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                     continue;
                 }
                 Value recv = stack[pos];
+                if (!ins.flags && !ins.b && key.type == RN_SYMBOL &&
+                    key.as.str && key.as.str->frozen &&
+                    (recv.type == RN_STRING || recv.type == RN_INTEGER ||
+                     recv.type == RN_ARRAY || recv.type == RN_HASH)) {
+                    if (!vm_builtin_leaf(L, recv, key.as.str, &result)) {
+                        if (L->status != RN_OK) goto failed;
+                        result = rn_nil();
+                        if (!rn_send(L, recv, key.as.str, 0, stack + top,
+                                     rn_nil(), &result)) goto failed;
+                    }
+                    stack[pos] = result;
+                    L->top = top;
+                    continue;
+                }
                 if (!ins.flags && recv.type == RN_OBJECT && recv.as.instance &&
                     !recv.as.instance->singleton && key.type == RN_SYMBOL &&
                     key.as.str && key.as.str->frozen) {

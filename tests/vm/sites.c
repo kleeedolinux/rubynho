@@ -110,5 +110,32 @@ int main(void)
         "while total < 8; total += a.amount; end; total") == RN_OK);
     run(L, 8, 0, 8);
     rn_close(L);
+
+    /* Primitive sends must retain Ruby and native dispatch precedence
+     * after warming the negative name cache. */
+    calls = 0;
+    L = rn_newstate(&config);
+    CHECK(L && rn_loadstring(L, "'hello'.length") == RN_OK);
+    uint64_t normal = run(L, 5, 0, 0);
+    CHECK(run(L, 5, 0, 0) == normal);
+    CHECK(rn_register(L, "length", counter));
+    run(L, 1, 0, 0);
+    run(L, 2, 0, 0);
+    CHECK(rn_eval(L, "class String; def length = 42; end") == RN_OK && rn_pop(L, 1));
+    run(L, 42, 0, 0);
+    CHECK(calls == 2);
+    rn_close(L);
+
+    L = rn_newstate(&config);
+    CHECK(L && rn_loadstring(L, "[1, 2].size") == RN_OK);
+    run(L, 2, 0, 0);
+    run(L, 2, 0, 0);
+    CHECK(rn_eval(L, "class Array; def size = 17; end") == RN_OK && rn_pop(L, 1));
+    run(L, 17, 0, 0);
+    CHECK(rn_pop(L, 1));
+    CHECK(rn_loadstring(L, "(-123).to_s.length + 'é'.length + 'Ab'.upcase.downcase.bytesize") == RN_OK);
+    normal = run(L, 7, 0, 0);
+    CHECK(run(L, 7, 0, 0) == normal);
+    rn_close(L);
     return EXIT_SUCCESS;
 }
