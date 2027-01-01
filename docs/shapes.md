@@ -7,12 +7,19 @@ Instances that add the fields in reverse order follow a different path.
 Updating an existing variable preserves the shape. Assigning `nil` still
 defines the variable.
 
-The VM, generated accessors and reflection use the same storage. A shape
-maps a field's hash to a candidate index in the receiver's dense entry
-array. Each access checks the index and verifies the actual symbol key by
-identity or by length, hash and bytes. Hash collisions cannot redirect an
-assignment to another variable. The temporary pointer is valid only for
-the immediate load or store. No pointer into a Ruby object is cached.
+The VM, generated accessors and reflection use the same storage. Each
+field name carries a one-byte hint for its last verified position in the
+receiver's dense entry array. Zero means that the position is unknown.
+On a hit the VM checks the active shape ID, the array bounds and the
+actual symbol by identity or by comparing its length and bytes. A
+single-field layout has only one possible position.
+
+When the hint misses, the shape maps the field hash to candidate slots.
+Only a verified match updates the hint. A method can therefore alternate
+between instances with different field orders. Neither a stale hint nor
+a hash collision can redirect an assignment to another field. The VM
+uses the resulting pointer only for the immediate load or store. The
+cache retains no pointers into Ruby objects.
 
 ## Bounds and fallback
 
@@ -39,4 +46,6 @@ accesses from the VM, C runtime and Ruby reflection.
 
 [Shape tests](../tests/object/shapes.c) exercise shared layouts, reversed
 field order, values retained across GC, forced full-hash collisions,
-capacity and memory pressure. Run them with `make test` or `make stress`.
+mutated names, out-of-range hints, capacity and memory pressure. Run
+them with `make test` or `make stress`. The [fields benchmark](../bench/fields.rb)
+updates an eight-field sprite and checks the sum of its coordinates.

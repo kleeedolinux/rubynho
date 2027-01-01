@@ -79,8 +79,11 @@ static void collisions_and_eviction(void)
     assert(rn_set_ivar(L, obj, x, rn_int(1)));
     assert(!rn_shape_slot(L, obj, y));
     assert(rn_set_ivar(L, obj, y, rn_int(2)));
+    z->ivar_hint = 2;
     assert(!rn_shape_slot(L, obj, z));
+    y->ivar_hint = 1;
     assert(rn_set_ivar(L, obj, y, rn_int(3)));
+    assert(y->ivar_hint == 2);
     expect(L, obj, x, 1);
     expect(L, obj, y, 3);
     assert(obj.as.instance->ivars->len == 2);
@@ -96,6 +99,42 @@ static void collisions_and_eviction(void)
     assert(rn_set_ivar(L, fresh, x, rn_int(4)) && rn_set_ivar(L, fresh, y, rn_int(5)));
     assert(!rn_shape_slot(L, obj, x) && rn_shape_slot(L, fresh, x));
     expect(L, obj, y, 3);
+    rn_close(L);
+}
+
+static void guarded_hints(void)
+{
+    rn_State *L = rn_open();
+    assert(L);
+    Value left = blank(L), right = blank(L);
+    String *x = key(L, "@x"), *y = key(L, "@y");
+    assert(rn_set_ivar(L, left, x, rn_int(1)) && rn_set_ivar(L, left, y, rn_int(2)));
+    assert(rn_set_ivar(L, right, y, rn_int(3)) && rn_set_ivar(L, right, x, rn_int(4)));
+    /* Reuse one mutable query name with two receiver layouts. No index
+     * may be trusted after either the name or the receiver has changed. */
+    String *name = rn_string(L, "@x", 2);
+    assert(name && !name->ivar_hint);
+    expect(L, left, name, 1);
+    assert(name->ivar_hint == 1);
+    expect(L, right, name, 4);
+    assert(name->ivar_hint == 2);
+    name->data[1] = 'y';
+    rn_string_seal(name);
+    assert(rn_set_ivar(L, right, name, rn_int(5)));
+    assert(name->ivar_hint == 1);
+    expect(L, right, x, 4);
+    expect(L, right, y, 5);
+    name->ivar_hint = UINT8_MAX;
+    expect(L, left, name, 2);
+    assert(name->ivar_hint == 2);
+
+    /* A single bytecode access site must handle alternating layouts. */
+    assert(rn_eval(L, "class Swapped; def initialize(reverse); "
+                      "if reverse; @y = 4; @x = 10; else; @x = 20; @y = 7; end; end; "
+                      "def move; @x += @y; end; end; "
+                      "a = Swapped.new(true); b = Swapped.new(false); "
+                      "[a.move, b.move, a.move, b.move] == [14, 27, 18, 34]") == RN_OK);
+    assert(rn_toboolean(L, -1));
     rn_close(L);
 }
 
@@ -141,6 +180,7 @@ int main(void)
 {
     layouts();
     collisions_and_eviction();
+    guarded_hints();
     fallback();
     return 0;
 }

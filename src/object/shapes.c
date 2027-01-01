@@ -1,29 +1,6 @@
 #include "shapes.h"
 #include <stdlib.h>
 
-/* Zero denotes the empty shape or an untracked layout. A transition is
- * keyed by (parent, field hash). The slot map indexes the instance's own
- * insertion-ordered entries. It never retains addresses into the heap. */
-enum {
-    SHAPE_FIELDS = 16,
-    SHAPE_LIMIT = 127,
-    SHAPE_BUCKETS = 256,
-    SHAPE_PROBES = 16
-};
-
-typedef struct {
-    uint64_t hash;
-    uint8_t parent, depth;
-    uint8_t slots[SHAPE_FIELDS]; /* One-based entry indices, zero if empty. */
-} FieldShape;
-
-struct ShapeTable {
-    FieldShape nodes[SHAPE_LIMIT + 1];
-    uint8_t transitions[SHAPE_BUCKETS];
-    uint32_t base;
-    uint8_t count;
-};
-
 static struct ShapeTable *shape_table(rn_State *L)
 {
     if (L->shapes) return L->shapes;
@@ -104,41 +81,41 @@ void rn_shape_append(rn_State *L, Instance *instance)
     instance->shape = shape_transition(L, instance);
 }
 
-static inline Value *shape_match(rn_State *L, Entry *entry, const String *name)
+Value *rn_untracked_slot(Hash *fields, const String *name)
 {
-    if (entry->key.type != RN_SYMBOL) return NULL;
-    const String *s = entry->key.as.str;
-    if (s != name && (s->hash != name->hash || s->len != name->len ||
-                      memcmp(s->data, name->data, name->len))) return NULL;
-    ++L->stats.shape_hits;
-    return &entry->value;
+    if (fields->slots || fields->len > 8) return NULL;
+    for (size_t i = 0; i < fields->len; ++i) {
+        Entry *entry = &fields->entries[i];
+        if (rn_ivar_matches(entry, name)) return &entry->value;
+    }
+    return NULL;
 }
 
-/* Borrowed only until the next mutation, collection or call into Ruby.
- * No hash match alone is trusted. Even a full 64-bit collision must
- * agree with the actual symbol in this particular instance. */
-Value *rn_shape_slot(rn_State *L, Value self, String *name)
+/* Resolve a cold name or a receiver with a different field order. Update
+ * the hint only after checking the actual symbol in the receiver's hash. */
+Value *rn_shape_probe(rn_State *L, const FieldShape *node, Hash *fields, String *name)
 {
-    if (self.type != RN_OBJECT || !self.as.instance || !name || name->len >= 64)
-        return NULL;
-    const Instance *instance = self.as.instance;
-    const struct ShapeTable *table = L->shapes;
-    if (!table || !instance->shape) return NULL;
-    uint32_t id = instance->shape - table->base;
-    if (!id || id > table->count) return NULL;
-    Hash *fields = instance->ivars;
-    if (!fields) return NULL;
-    /* A one-field layout has only one possible position. */
-    if (fields->len == 1) return shape_match(L, fields->entries, name);
-    const FieldShape *node = &table->nodes[id];
     if (fields->len != node->depth) return NULL;
     unsigned pos = (unsigned)name->hash & (SHAPE_FIELDS - 1);
     for (unsigned probe = 0; probe < SHAPE_FIELDS; ++probe) {
         uint8_t index = node->slots[pos];
         if (!index || index > fields->len) return NULL;
-        Value *slot = shape_match(L, &fields->entries[index - 1], name);
-        if (slot) return slot;
+        Entry *entry = &fields->entries[index - 1];
+        if (rn_ivar_matches(entry, name)) {
+            name->ivar_hint = index;
+            ++L->stats.shape_hits;
+            return &entry->value;
+        }
         pos = (pos + 1) & (SHAPE_FIELDS - 1);
     }
     return NULL;
+}
+
+Value *rn_shape_slot(rn_State *L, Value self, String *name)
+{
+    if (self.type != RN_OBJECT || !self.as.instance || !name || name->len >= 64)
+        return NULL;
+    const Instance *instance = self.as.instance;
+    if (!instance->shape || !instance->ivars) return NULL;
+    return rn_shape_cached(L, instance, name);
 }

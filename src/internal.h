@@ -71,6 +71,7 @@ struct String {
     char *data;
     unsigned locks;
     bool frozen;
+    uint8_t ivar_hint; /* One-based candidate, always verified on the receiver. */
     char bytes[];
 };
 static inline bool rn_name_is(const String *s, const char *name) {
