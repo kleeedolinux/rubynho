@@ -8,20 +8,26 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/rubynho-bench.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 ${CC:-cc} -O2 -std=c11 "$here/time.c" -o "$tmp/time"
 
-if [ -z "${MRUBY:-}" ]; then
-    if [ -x build/reference/mruby ]; then
-        MRUBY=build/reference/mruby
-    else
-        MRUBY=$(command -v mruby || :)
+if [ -n "${BASELINE:-}" ]; then
+    printf 'Baseline %s, current %s\n' "$BASELINE" "$exe"
+    printf 'Default JIT, median wall time in ms, %s alternating trials per build\n' "$repeats"
+    printf '%-14s%12s%12s\n' 'workload' 'baseline' 'current'
+else
+    if [ -z "${MRUBY:-}" ]; then
+        if [ -x build/reference/mruby ]; then
+            MRUBY=build/reference/mruby
+        else
+            MRUBY=$(command -v mruby || :)
+        fi
     fi
+    "$exe" --version
+    if [ -n "$MRUBY" ]; then "$MRUBY" --version; fi
+    printf 'Median wall time in ms, %s trials per cell (lower is faster)\n' "$repeats"
+    printf '%-14s%12s%12s' 'workload' 'VM' 'JIT'
+    if [ "${NATIVE:-0}" = 1 ]; then printf '%12s' 'native'; fi
+    if [ -n "$MRUBY" ]; then printf '%12s' 'mruby'; fi
+    printf '\n'
 fi
-"$exe" --version
-if [ -n "$MRUBY" ]; then "$MRUBY" --version; fi
-printf 'Median wall time in ms, %s trials per cell (lower is faster)\n' "$repeats"
-printf '%-14s%12s%12s' 'workload' 'VM' 'JIT'
-if [ "${NATIVE:-0}" = 1 ]; then printf '%12s' 'native'; fi
-if [ -n "$MRUBY" ]; then printf '%12s' 'mruby'; fi
-printf '\n'
 
 # Keep diagnostic printing outside all timed processes.
 measure_jit() {
@@ -47,6 +53,10 @@ benchmark() {
     expected=$2
     script="$here/$1.rb"
     printf '%-14s' "$1"
+    if [ -n "${BASELINE:-}" ]; then
+        "$tmp/time" --pair "$repeats" "$expected" "$BASELINE" "$exe" --steps 100000000 --jit "$script"
+        return
+    fi
     measure "$exe" --steps 100000000 --no-jit "$script"
     measure_jit --jit jit_entries
     if [ "${NATIVE:-0}" = 1 ]; then
@@ -64,4 +74,6 @@ benchmark dispatch 750000
 benchmark arrays 79897432896
 benchmark gc 5000050000
 benchmark strings 588890
-printf '%s\n' '* Requested JIT backend was not entered during an untimed check.'
+if [ -z "${BASELINE:-}" ]; then
+    printf '%s\n' '* Requested JIT backend was not entered during an untimed check.'
+fi

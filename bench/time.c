@@ -86,21 +86,47 @@ static int compare(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
+static double median(double *samples, long count)
+{
+    qsort(samples, (size_t)count, sizeof *samples, compare);
+    return (samples[(count - 1) / 2] + samples[count / 2]) / 2.0;
+}
+
 int main(int argc, char **argv)
 {
+    int pair = argc > 1 && !strcmp(argv[1], "--pair");
+    if (pair) {
+        ++argv;
+        --argc;
+    }
     char *end = NULL;
-    long count = argc >= 4 ? strtol(argv[1], &end, 10) : 0;
+    long count = argc >= 4 + pair ? strtol(argv[1], &end, 10) : 0;
     if (count < 1 || count > MAX_TRIALS || *end || strchr(argv[2], '\n')) {
-        fprintf(stderr, "usage: %s REPEATS(1-%d) EXPECTED EXECUTABLE [ARGS...]\n",
-                argv[0], MAX_TRIALS);
+        fprintf(stderr, "usage: time [--pair] REPEATS(1-%d) EXPECTED [BASELINE] EXECUTABLE [ARGS...]\n",
+                MAX_TRIALS);
         return 2;
     }
 
     double samples[MAX_TRIALS];
+    if (pair) {
+        /* Alternate which binary runs first so changing system load is
+         * less likely to favor either build. Both get identical arguments. */
+        char *binary[2] = {argv[3], argv[4]};
+        double other[MAX_TRIALS];
+        double *times[2] = {samples, other};
+        for (long i = 0; i <= count; ++i) {
+            for (int j = 0; j < 2; ++j) {
+                int which = (int)(i % 2) ^ j;
+                argv[4] = binary[which];
+                double ms = trial(argv + 4, argv[2]);
+                if (i) times[which][i - 1] = ms;
+            }
+        }
+        printf("%12.2f%12.2f\n", median(samples, count), median(other, count));
+        return fflush(stdout) == EOF;
+    }
     trial(argv + 3, argv[2]);
     for (long i = 0; i < count; ++i) samples[i] = trial(argv + 3, argv[2]);
-    qsort(samples, (size_t)count, sizeof samples[0], compare);
-    double median = (samples[(count - 1) / 2] + samples[count / 2]) / 2.0;
-    printf("%.2f\n", median);
+    printf("%.2f\n", median(samples, count));
     return fflush(stdout) == EOF;
 }
