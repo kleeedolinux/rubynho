@@ -49,12 +49,18 @@ static bool flatten(rn_State *L, Array *a, Value level, bool bang, Value *out)
 
     /* Commit only after successful traversal, preserving receiver identity. */
     if (bang) {
-        rn_resize(L, a->items, a->cap * sizeof(Value), 0);
-        a->items = result->items;
-        a->cap = result->cap;
-        a->len = result->len;
-        result->items = NULL;
-        result->cap = result->len = 0;
+        if (rn_array_embedded(result)) {
+            /* Its initial capacity was a->len. The receiver already fits. */
+            if (result->len) memcpy(a->items, result->items, result->len * sizeof(Value));
+            a->len = result->len;
+        } else {
+            if (!rn_array_embedded(a)) rn_resize(L, a->items, a->cap * sizeof(Value), 0);
+            a->items = result->items;
+            a->cap = result->cap;
+            a->len = result->len;
+            result->items = NULL;
+            result->cap = result->len = 0;
+        }
     }
     *out = rn_obj(RN_ARRAY, bang ? a : result);
     return true;

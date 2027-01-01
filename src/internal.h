@@ -76,7 +76,15 @@ struct String {
 static inline bool rn_name_is(const String *s, const char *name) {
     return s && s->len==strlen(name) && memcmp(s->data,name,s->len)==0;
 }
-struct Array { Obj obj; size_t len, cap; Value *items; };
+struct Array {
+    Obj obj;
+    size_t len, cap;
+    Value *items;
+    Value initial[];
+};
+static inline bool rn_array_embedded(const Array *a) {
+    return a->obj.size > sizeof(Array) && a->items == a->initial;
+}
 typedef struct { Value key, value; uint64_t hash; } Entry;
 struct Hash { Obj obj; size_t len, cap; Entry *entries; uint32_t *slots; Array *defaults; };
 struct Range { Obj obj; Value start, end; bool exclusive; };

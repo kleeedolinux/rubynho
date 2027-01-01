@@ -13,8 +13,11 @@ bool col_reserve(rn_State *L, Array *a, size_t count)
     else cap = ARRAY_LIMIT;
     if (cap < count) cap = count;
 
-    Value *items = rn_resize(L, a->items, a->cap * sizeof(Value), cap * sizeof(Value));
+    bool embedded = rn_array_embedded(a);
+    Value *items = rn_resize(L, embedded ? NULL : a->items,
+                             embedded ? 0 : a->cap * sizeof(Value), cap * sizeof(Value));
     if (!items) return false;
+    if (embedded && a->len) memcpy(items, a->initial, a->len * sizeof(Value));
     a->items = items;
     a->cap = cap;
     return true;
@@ -22,8 +25,15 @@ bool col_reserve(rn_State *L, Array *a, size_t count)
 
 Array *rn_array(rn_State *L, size_t capacity)
 {
-    Array *a = rn_alloc_obj(L, RN_ARRAY, sizeof(Array));
-    if (a && capacity && !col_reserve(L, a, capacity)) return NULL;
+    /* Co-allocate small literal and tuple data with the non-moving object.
+     * A growing array spills once and the collector keeps tracing items. */
+    size_t initial = capacity <= 8 ? capacity : 0;
+    Array *a = rn_alloc_obj(L, RN_ARRAY, sizeof(Array) + initial * sizeof(Value));
+    if (!a) return NULL;
+    if (initial) {
+        a->items = a->initial;
+        a->cap = initial;
+    } else if (capacity && !col_reserve(L, a, capacity)) return NULL;
     return a;
 }
 

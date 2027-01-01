@@ -103,7 +103,7 @@ static void destroy(rn_State *L, Obj *o)
     switch (o->type) {
     case RN_ARRAY: {
         Array *a = (Array *)o;
-        rn_resize(L, a->items, a->cap * sizeof(Value), 0);
+        if (!rn_array_embedded(a)) rn_resize(L, a->items, a->cap * sizeof(Value), 0);
         break;
     }
     case RN_HASH: {

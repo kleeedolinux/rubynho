@@ -103,6 +103,25 @@ static void cycles(rn_State *L)
     assert(rn_stats(L).memory_used < live);
 }
 
+static void embedded(rn_State *L)
+{
+    rn_gc(L);
+    size_t idle = rn_stats(L).memory_used;
+    Array *a = rn_array(L, 1);
+    assert(a && rn_array_embedded(a) && rn_push(L, rn_obj(RN_ARRAY, a)));
+    assert(rn_array_push(L, a, rn_str(L, "retained", 8)));
+    assert(rn_array_push(L, a, rn_int(2)) && !rn_array_embedded(a));
+    rn_gc(L);
+    assert(rn_name_is(a->items[0].as.str, "retained"));
+    assert(rn_pop(L, 1));
+    assert(rn_eval(L, "a = [[1], [2]]; a.flatten!; b = [[3, 4, 5]]; b.flatten!; a + b") == RN_OK);
+    rn_gc(L);
+    assert(rn_len(L, -1) == 5 && rn_geti(L, -1, 4) && rn_tointeger(L, -1) == 5);
+    assert(rn_pop(L, 2));
+    rn_gc(L);
+    assert(rn_stats(L).memory_used == idle);
+}
+
 int main(void)
 {
     rn_State *L = rn_open();
@@ -111,6 +130,7 @@ int main(void)
     ordered(L);
     quota(L);
     cycles(L);
+    embedded(L);
     assert(rn_status(L) == RN_OK);
     rn_close(L);
     return 0;
