@@ -110,6 +110,7 @@ void rn_p_class_def(Parser *p, Token keyword);
 void rn_p_literal(Parser *p, Token value);
 void rn_p_collection(Parser *p, Token open);
 bool rn_p_starts_label(Parser *p);
+bool rn_p_label_constant(Parser *p, Token key, uint32_t *index);
 void rn_p_keyword_hash(Parser *p);
 bool rn_p_parameter_item(Parser *p, TokenKind close, bool *keywords, bool *rest_keywords);
 void rn_p_finish_keywords(Parser *p, bool keywords, bool rest_keywords);

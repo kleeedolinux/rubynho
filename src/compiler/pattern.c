@@ -246,14 +246,20 @@ static void hash_pattern(Parser *p, Pattern *ctx, TokenKind close,
             break;
         }
         Token key = p->cur;
-        if (key.kind != TK_IDENT && key.kind != TK_CONST) {
+        if (!rn_p_starts_label(p) || (key.kind == TK_STRING &&
+                (key.len < 2 || (*key.start != '\'' && *key.start != '"')))) {
             rn_p_syntax(p, "expected label in hash pattern");
             return;
         }
         rn_p_advance(p);
         rn_p_expect(p, TK_COLON);
         if (braced) rn_p_skip_nl(p);
-        uint32_t index = rn_p_name_const(p, key);
+        uint32_t index;
+        if (p->failed) return;
+        if (!rn_p_label_constant(p, key, &index)) {
+            rn_p_syntax(p, "interpolation in hash pattern label");
+            return;
+        }
         if (p->failed) return;
         size_t count = keys->len;
         if (count >= UINT16_MAX ||
@@ -279,7 +285,17 @@ static void hash_pattern(Parser *p, Pattern *ctx, TokenKind close,
         rn_p_emit(p, OP_CONST, index, 0);
         TokenKind next = p->cur.kind;
         if (next == close || next == TK_COMMA || (!braced && hash_pattern_end(next))) {
-            if (key.kind != TK_IDENT) rn_p_syntax(p, "expected variable name");
+            /* Ruby checks the source spelling, not the unescaped symbol,
+             * before it accepts a quoted label as a local variable. */
+            if (key.kind == TK_STRING) {
+                ++key.start;
+                key.len -= 2;
+            }
+            if (!lex_local_name(key.start, key.len)) {
+                rn_p_syntax(p, "expected variable name");
+                return;
+            }
+            key.kind = TK_IDENT;
             rn_p_send_name(p, "[]", 1);
             bind_pattern(p, ctx, key);
             rn_p_emit(p, OP_POP, 0, 0);

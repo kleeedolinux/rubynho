@@ -322,3 +322,49 @@ end
 puts (([1, 2, 3] in 1, 2, 3))
 #=> 4
 #=> true
+
+# case extended quoted-pattern-shorthand
+{"first": 4, 'last': 6, "tag-name": 2, more: 1} => {"first":, 'last':, "tag-name": tag, **rest}
+puts first + last + tag, rest.keys.join(",")
+#=> 12
+#=> more
+
+# case extended quoted-pattern-escaped
+row = {"user-id": 7, 'zip code': "02110", "": 42}
+row => {"user\x2did": id, 'zip code': zip, "": answer, **nil}
+puts id, zip, answer
+puts ({"user-id" => 1} in {"user-id": value})
+#=> 7
+#=> 02110
+#=> 42
+#=> false
+
+# case extended quoted-pattern-protocol
+class Record
+  def deconstruct_keys(keys)
+    puts keys.join(",")
+    {"r-id": 8, size: 5, meta: {"x-y": 3}}
+  end
+end
+Record.new => Record("r-id": number, "size":, meta: {'x-y': xy})
+puts number * size + xy
+#=> r-id,size,meta
+#=> 43
+
+# case extended quoted-pattern-missing
+begin
+  {foo: 1} => {"": value}
+rescue NoMatchingPatternKeyError => error
+  puts error.key == :"", error.matchee[:foo]
+end
+#=> true
+#=> 1
+
+# case extended quoted-pattern-implicit
+key = "team"
+record = {"#{key}-id": 3, 'score': 5}
+case record
+in "team-id": id, 'score': score if score > id
+  puts score - id
+end
+#=> 2

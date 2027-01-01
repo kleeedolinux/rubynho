@@ -67,7 +67,7 @@ static void floating(Parser *p, Token t) {
     if (s != small) rn_resize(p->L, s, size, 0);
 }
 
-static void text(Parser *p, Token owner, Token segment, bool symbol) {
+static uint32_t text_constant(Parser *p, Token owner, Token segment, bool symbol) {
     String *s;
     if (owner.indent ||
         memchr(segment.start, '\\', segment.len) || memchr(segment.start, '\r', segment.len)) {
@@ -76,19 +76,38 @@ static void text(Parser *p, Token owner, Token segment, bool symbol) {
         s = rn_string_new(p->L, segment.len);
         if (!s) {
             rn_p_syntax(p, "string literal allocation failed");
-            return;
+            return 0;
         }
         const char *error;
         if (!lex_decode(owner, segment, s->data, segment.len, &s->len, &error)) {
             rn_p_syntax(p, error ? error : "invalid escape sequence");
-            return;
+            return 0;
         }
         rn_string_seal(s);
     } else {
         s = rn_string(p->L, segment.start, segment.len);
     }
     Value v = rn_obj(symbol ? RN_SYMBOL : RN_STRING, s);
-    rn_p_emit(p, OP_CONST, rn_p_constant(p, v), 0);
+    return rn_p_constant(p, v);
+}
+
+static void text(Parser *p, Token owner, Token segment, bool symbol) {
+    rn_p_emit(p, OP_CONST, text_constant(p, owner, segment, symbol), 0);
+}
+
+/* Hash patterns need their keys before execution for duplicate checking
+ * and deconstruct_keys. A dynamic label is valid only in an expression. */
+bool rn_p_label_constant(Parser *p, Token key, uint32_t *index) {
+    if (key.kind != TK_STRING) {
+        *index = rn_p_name_const(p, key);
+        return true;
+    }
+    size_t pos = 0;
+    Token part, more;
+    if (!lex_segment(key, &pos, &part)) part = (Token){.start = ""};
+    else if (part.kind != TK_STRING || lex_segment(key, &pos, &more)) return false;
+    *index = text_constant(p, key, part, true);
+    return true;
 }
 
 /* Interpolation bodies share the enclosing source. Keep a single position

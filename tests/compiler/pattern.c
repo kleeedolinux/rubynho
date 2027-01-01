@@ -21,6 +21,9 @@ static void errors(void)
         "[1,2] => [n,n]", "[1,2] => [x,*x]", "[] => [*x, 2, *x]",
         "{} => {a: 2, a: 3}", "{} => {x:, **x}", "{} => {x:, **y, z:}",
         "{} => {a: ^undefined}", "[] => [a, [b, {c: }]",
+        "{} => {'bad name':}", "{} => {'A':}", "{} => {'':}", "{} => {'v?':}",
+        "{} => {a: 1, \"\\x61\": 2}", "{} => {\"#{'x'}\": a}", "{} => {'x' : 2}",
+        "{} => {\"a\\x62\":}", "{} => {'x':, x: 3}", "{} => {%q[key]: n}",
         "[] => [1 | x]", "42 => (Integer | String", "1 => Point("
     };
     for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
@@ -82,6 +85,7 @@ int main(void)
     config.gc_step = 1;
     rn_State *L = rn_newstate(&config);
     assert(L);
+    result(L, "{'user-id': 40, 'v': 2} => {'user-id': x, 'v':}; x + v", 42);
     result(L, "class Row; def deconstruct_keys(keys); size = keys.length; keys.clear; "
               "{x: size, y: 3}; end; end; total = 0; 300.times { Row.new => Row(x:,y:); "
               "total += x + y }; total", 1500);

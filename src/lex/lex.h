@@ -44,6 +44,7 @@ typedef struct {
 
 void lex_init(Lexer *l, const char *src, size_t len);
 Token lex_next(Lexer *l);
+bool lex_local_name(const char *src, size_t len);
 const char *lex_name(TokenKind kind);
 
 /* Start with cursor = 0. Tokens retain pointers into the original source.

@@ -68,6 +68,20 @@ bool lx_take_character(Lexer *l)
     return true;
 }
 
+/* Shorthand pattern keys may spell keywords but cannot be constants,
+ * methods with trailing punctuation, or multiple tokens. */
+bool lex_local_name(const char *src, size_t len)
+{
+    Lexer l;
+    lex_init(&l, src, len);
+    int first = lx_peek(&l, 0);
+    if (!lx_alpha(first) || (first >= 'A' && first <= 'Z')) return false;
+    do {
+        if (!lx_take_character(&l)) return false;
+    } while (lx_alnum(lx_peek(&l, 0)));
+    return l.pos == len;
+}
+
 static TokenKind global(Lexer *l, const char **error)
 {
     int c = lx_peek(l, 0);

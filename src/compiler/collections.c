@@ -20,11 +20,11 @@ static void label_pair(Parser *p) {
     Token key = p->cur;
     rn_p_advance(p);
     rn_p_expect(p, TK_COLON);
-    if (key.kind == TK_STRING) {
+    uint32_t index;
+    if (rn_p_label_constant(p, key, &index)) rn_p_emit(p, OP_CONST, index, 0);
+    else {
         rn_p_literal(p, key);
         rn_p_send_name(p, "to_sym", 0);
-    } else {
-        rn_p_emit(p, OP_CONST, rn_p_name_const(p, key), 0);
     }
     rn_p_skip_nl(p);
     if (p->cur.kind == TK_COMMA || p->cur.kind == TK_SEMI || end_list(p->cur.kind)) {

@@ -62,7 +62,8 @@ static bool verify_encoding(rn_State *L, const VerifyScope *s, uint32_t pc, unsi
         return a < s->fn->locals && !s->marks[a].begin;
     case OP_MARK_STACK: return plain && a < fn->locals;
     case OP_PATTERN_KEY:
-        return name && !flags && b >= 2 && !(b & 1u) && b < RN_STACK_MAX;
+        /* A missing hash key can be the empty symbol. */
+        return k.type == RN_SYMBOL && !flags && b >= 2 && !(b & 1u) && b < RN_STACK_MAX;
     case OP_DECONSTRUCT:
         if (!name || flags > RN_PATTERN_KEYS || (flags != RN_PATTERN_KEYS && b) ||
             b > fn->const_count - a - 1 ||

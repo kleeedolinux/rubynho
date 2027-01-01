@@ -37,6 +37,17 @@ key is absent, a rightward assignment or single `in` clause without an
 symbol and its `matchee` is the deconstructed hash at that level. A
 boolean match simply returns false.
 
+A quoted label matches a Symbol. Quoting allows punctuation, spaces and
+escaped characters. The compiler decodes the label once and checks
+for duplicate keys. Patterns reject interpolation. Omit the binding
+only if the source spelling inside the quotes is a valid local name.
+
+```ruby
+{"player-id": 8, score: 5} => {"player-id": player, "score":}
+puts player * score
+# 40
+```
+
 ## Custom objects
 
 Define `deconstruct` to expose positional fields and `deconstruct_keys`
@@ -75,9 +86,9 @@ limits apply to callbacks, temporary arrays and result hashes.
 
 The [fixtures](../tests/compat/cases/patterns.rb) cover nested containers,
 pinned expressions, constant-qualified and implicit array patterns, key
-selection, find patterns and exceptions. The [C tests](../tests/compiler/pattern.c)
+selection, quoted labels, find patterns and exceptions. The [C tests](../tests/compiler/pattern.c)
 also exercise malformed patterns, dynamic lookup and constrained heaps.
-Quoted hash labels, full diagnostic parity and exact deconstruction call
+Full diagnostic parity and exact deconstruction call
 counts across successive clauses remain outside this coverage. Objects
 with side effects in their deconstruction methods can observe differences
 from CRuby.
