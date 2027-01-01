@@ -9,6 +9,8 @@ static bool add_attribute(rn_State *L, Class *owner, Value arg,
     if (!rn_isstr(arg)) return rn_fail(L, RN_TYPE, "expected a symbol or string");
     String *key = arg.as.str;
     if (!rn_charge(L, key->len + 1)) return false;
+    if (!key->len || lex_identifier_length(key->data, key->len) != key->len)
+        return rn_fail(L, RN_NAME, "invalid attribute name");
     if (arg.type == RN_STRING) {
         key = rn_string(L, key->data, key->len);
         if (!key) return false;
@@ -17,11 +19,6 @@ static bool add_attribute(rn_State *L, Class *owner, Value arg,
     if (!ivar) return false;
     ivar->data[0] = '@';
     memcpy(ivar->data + 1, key->data, key->len);
-    Lexer lexer;
-    lex_init(&lexer, ivar->data, ivar->len);
-    Token token = lex_next(&lexer);
-    if (token.kind != TK_IVAR || token.len != ivar->len)
-        return rn_fail(L, RN_NAME, "invalid attribute name");
     rn_string_seal(ivar);
 
     if (!owner->methods) {

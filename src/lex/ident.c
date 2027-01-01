@@ -68,18 +68,25 @@ bool lx_take_character(Lexer *l)
     return true;
 }
 
+/* Reflection needs only the identifier prefix, even in hosts that
+ * never compile source. Keep this path independent of token scanning. */
+size_t lex_identifier_length(const char *src, size_t len)
+{
+    if (!src || !len) return 0;
+    Lexer l = {.src = src, .len = len};
+    if (!lx_alpha(lx_peek(&l, 0))) return 0;
+    do {
+        if (!lx_take_character(&l)) return 0;
+    } while (lx_alnum(lx_peek(&l, 0)));
+    return l.pos;
+}
+
 /* Shorthand pattern keys may spell keywords but cannot be constants,
  * methods with trailing punctuation, or multiple tokens. */
 bool lex_local_name(const char *src, size_t len)
 {
-    Lexer l;
-    lex_init(&l, src, len);
-    int first = lx_peek(&l, 0);
-    if (!lx_alpha(first) || (first >= 'A' && first <= 'Z')) return false;
-    do {
-        if (!lx_take_character(&l)) return false;
-    } while (lx_alnum(lx_peek(&l, 0)));
-    return l.pos == len;
+    return len && lex_identifier_length(src, len) == len &&
+           !(src[0] >= 'A' && src[0] <= 'Z');
 }
 
 static TokenKind global(Lexer *l, const char **error)

@@ -52,12 +52,8 @@ static bool check_name(rn_State *L, Value arg)
         return rn_fail(L, RN_TYPE, "expected a symbol or string");
     const String *s = arg.as.str;
     if (!rn_charge(L, s->len)) return false;
-    if (s->len > 1 && s->data[0] == '@') {
-        Lexer lex;
-        lex_init(&lex, s->data, s->len);
-        Token t = lex_next(&lex);
-        if (t.kind == TK_IVAR && t.len == s->len) return true;
-    }
+    if (s->len > 1 && s->data[0] == '@' &&
+        lex_identifier_length(s->data + 1, s->len - 1) == s->len - 1) return true;
     return rn_fail(L, RN_NAME, "invalid instance variable name");
 }
 

@@ -72,17 +72,14 @@ static bool constant_method(rn_State *L, Class *owner, String *name, int argc,
     for (;;) {
         if (pos == s->len || s->data[pos] < 'A' || s->data[pos] > 'Z')
             return rn_fail(L, RN_NAME, "invalid constant name");
-        Lexer lex;
-        lex_init(&lex, s->data + pos, s->len - pos);
-        lex.prev = TK_COLON2; /* BEGIN and END are legal constant names here. */
-        Token t = lex_next(&lex);
-        if (t.kind != TK_CONST || !t.len)
-            return rn_fail(L, RN_NAME, "invalid constant name");
-        size_t next = pos + t.len;
+        /* BEGIN and END are legal constant names here. */
+        size_t length = lex_identifier_length(s->data + pos, s->len - pos);
+        if (!length) return rn_fail(L, RN_NAME, "invalid constant name");
+        size_t next = pos + length;
         if (next != s->len && (!path || s->len - next < 2 || memcmp(s->data + next, "::", 2)))
             return rn_fail(L, RN_NAME, "invalid constant path");
-        String *key = t.len == s->len && (!set || argv[0].type == RN_SYMBOL)
-                        ? s : rn_string(L, s->data + pos, t.len);
+        String *key = length == s->len && (!set || argv[0].type == RN_SYMBOL)
+                        ? s : rn_string(L, s->data + pos, length);
         if (!key) return false;
         if (set) {
             *out = argv[1];
