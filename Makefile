@@ -74,7 +74,20 @@ amalgamation:
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -I$(BUILD)/dist -DRN_NO_NATIVE_JIT $(BUILD)/dist/rubynho.c examples/embed.c $(LDFLAGS) $(LDLIBS) -o $(BUILD)/dist/embed
 	$(BUILD)/dist/embed
 clean:
-	$(RM) -r $(BUILD)/bench $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist $(BUILD)/tiny
+	$(RM) -r $(BUILD)/worker $(BUILD)/bench $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist $(BUILD)/tiny
 	$(RM) $(CLI) $(LIB) $(EMBED) $(BUILD)/sandbox $(BUILD)/frame $(BUILD)/userdata
 .SECONDARY:
 -include $(wildcard $(BUILD)/bench/*.d) $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(BUILD)/examples/sandbox.d $(BUILD)/examples/frame.d $(addsuffix .d,$(TESTS))
+
+# Optional Linux/macOS supervisor. Keep native code generation out of the
+# entire worker build, including the static library.
+.PHONY: worker test-worker
+worker:
+	$(MAKE) BUILD=$(BUILD)/worker CPPFLAGS="$(CPPFLAGS) -DRN_NO_NATIVE_JIT" $(BUILD)/worker/rubynho-worker
+$(BUILD)/rubynho-worker: $(BUILD)/cli/worker.o $(LIB)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+-include $(BUILD)/cli/worker.d
+test-worker: worker
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) tests/worker_policy.c $(LDFLAGS) -o $(BUILD)/worker/policy
+	$(BUILD)/worker/policy
+	python3 tests/worker.py $(BUILD)/worker/rubynho-worker

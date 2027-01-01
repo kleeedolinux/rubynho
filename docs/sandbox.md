@@ -77,6 +77,71 @@ permissions. Keep native JIT disabled or compile with `-DRN_NO_NATIVE_JIT`.
 The implementation has no formal memory-safety proof or independent
 security audit.
 
+## Run a script in a separate process
+
+On Linux or macOS, build the optional single-use supervisor with
+`make worker`. The library and normal CLI have no dependency on it.
+Pass one script through stdin and close the pipe.
+
+```sh
+printf 'puts 6 * 7\n' | build/worker/rubynho-worker --timeout-ms 500
+# 42
+make test-worker
+```
+
+The supervisor forks a child and checks a monotonic deadline every
+millisecond. The default is 2,000 ms. The only option accepts an integer
+from 1 through 10,000 ms. Input, parsing, execution and writes all count.
+On timeout the parent sends SIGKILL and waits for the child. Scheduling
+delays and uninterruptible kernel I/O can delay termination. The parent
+does no guest I/O. The child sets an alarm as a fallback.
+
+| Child resource | Limit |
+| --- | --- |
+| Ruby source | 1 MiB from stdin |
+| Tracked VM allocations | 16 MiB, excluding the source buffer |
+| VM execution and depth | 10 million work units, 64 calls |
+| Guest output | 256 KiB on stdout |
+| CPU time | 1 second by `RLIMIT_CPU` |
+| Extra file descriptors and core dump size | Zero |
+| Linux virtual address space | 128 MiB by `RLIMIT_AS` |
+
+The child preserves stricter inherited resource limits. It registers no
+host callbacks beyond its output writer. The worker build omits native
+code generation and accepts neither file names nor bytecode. A guest
+can write arbitrary bytes, including terminal control sequences. Capture
+stdout as untrusted data through a dedicated pipe, drain it concurrently
+and discard partial results after failure. Error messages on stderr are
+fixed strings. Use the process exit status for control flow.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Script finished |
+| 1 | Syntax or runtime error |
+| 2 | Invalid worker arguments |
+| 3 | Source or VM quota reached |
+| 124 | Supervisor deadline reached |
+| 125 | Setup, I/O or supervisor failure, or child terminated by a signal such as the OS CPU limit |
+
+Linux requires x86-64 or little-endian AArch64, `close_range` (Linux 5.9
+or later) and seccomp filters. The worker closes extra descriptors,
+sets `no_new_privs` and installs a [system call allowlist](../cli/worker_policy.h)
+before reading the source. It permits reads on stdin, writes on stdout
+and stderr, and a small set of runtime, memory and exit operations.
+It denies opening files, creating sockets, launching processes and
+requesting executable memory. Failure to install the filter stops the
+worker. macOS runs with resource limits and the supervisor deadline.
+It lacks this Linux system call filter and address-space cap.
+
+Launch with minimal OS privileges, a clean environment and dedicated
+standard streams. The forked child inherits process memory, credentials
+and the working directory. Never put secrets in the worker environment.
+For hostile input use an isolated account or container and a host policy
+that limits filesystem access, networking and process memory. The worker
+alone is not a complete security boundary. Use the standalone executable
+from your application. Do not transplant its fork into a multithreaded
+host.
+
 ## Collector
 
 The non-moving mark-and-sweep collector supports full collections by
