@@ -1,0 +1,42 @@
+# Ruby 4 compatibility probes
+
+Each snippet runs once with `--jit` and once with `--no-jit` in a fresh process.
+A pass requires exit status zero and byte-for-byte expected stdout both times.
+These selected examples cover part of the Ruby language and core library.
+They provide a regression count, not a percentage of language conformance.
+
+```sh
+sh tests/compat/run.sh build/rubynho             # baseline
+sh tests/compat/run.sh build/rubynho --extended  # also report exploratory cases
+sh tests/compat/run.sh build/rubynho --strict    # require every case to pass
+```
+
+Set `RN_COMPAT_NATIVE=1` to compare `--native-jit` against `--no-jit` instead.
+The native path is opt-in and may fall back to portable execution. Identical
+output alone cannot confirm that any native code ran.
+
+Baseline failures, crashes, sanitizer diagnostics and differences between
+execution modes fail every run. The extended report groups syntax and missing
+method diagnostics under "unsupported" as a triage hint. Other unexpected
+exits and wrong answers count as failures. Both categories require review.
+
+All expected outputs were checked against CRuby 4.0.10. Ruby is optional.
+To recheck against an installed Ruby 4.x, set `RUBY4` to the executable path.
+
+```sh
+RUBY4=ruby sh tests/compat/run.sh --oracle-only
+RUBY4=ruby sh tests/compat/run.sh build/rubynho --extended
+```
+
+To add a probe, put it in a topic file in `cases/`. Give it a unique slug and
+one `#=>` comment per output line. A bare `#=>` expects an empty output line.
+The runner skips blank lines in the source. Keep fixtures deterministic,
+finite and self-contained. Only run the oracle on trusted fixtures as it
+executes the source using the full capabilities of the installed Ruby.
+
+```ruby
+# case extended example-total
+prices = [2, 3, 5]
+puts prices.sum
+#=> 10
+```
