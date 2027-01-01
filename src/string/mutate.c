@@ -26,7 +26,8 @@ static bool writable(rn_State *L, const String *s) {
 
 /* The stable object is shared by aliases. Its private storage is traced by
  * the collector and is never exposed as a guest String. */
-static void adopt(String *s, String *data) {
+static void adopt(rn_State *L, String *s, String *data) {
+    rn_gc_preserve(L, rn_obj(RN_STRING, s->storage));
     s->storage = data;
     s->data = data->data;
     s->len = data->len;
@@ -87,7 +88,7 @@ static bool mutate_append(rn_State *L, String *s, int argc, const Value *argv) {
     data->data[len] = '\0';
     data->len = len;
     data->hash = rn_string_hash_extend(s->hash, data->data + s->len, len - s->len);
-    adopt(s, data);
+    adopt(L, s, data);
     return true;
 }
 
@@ -117,7 +118,7 @@ static bool mutate_transform(RN_METHOD_ARGS) {
         *out = rn_nil();
         return true;
     }
-    adopt(s, result);
+    adopt(L, s, result);
     *out = recv;
     return true;
 }
@@ -162,7 +163,7 @@ static bool string_splice(RN_METHOD_ARGS) {
         *out = rn_str(L, s->data + begin, end - begin);
         if (out->type != RN_STRING) return false;
     } else *out = insert || prepend ? recv : argv[keys];
-    adopt(s, result);
+    adopt(L, s, result);
     return true;
 }
 
@@ -194,6 +195,7 @@ bool rn_str_mutate(RN_METHOD_ARGS) {
     } else if (rn_name_is(name, "clear")) {
         if (argc) return rn_fail(L, RN_ARGUMENT, "clear expects no arguments");
         if (!writable(L, s)) return false;
+        rn_gc_preserve(L, rn_obj(RN_STRING, s->storage));
         s->storage = NULL;
         s->data = s->bytes;
         s->data[0] = '\0';
@@ -208,7 +210,7 @@ bool rn_str_mutate(RN_METHOD_ARGS) {
             if (!rn_charge(L, other->len)) return false;
             String *copy = rn_string(L, other->data, other->len);
             if (!copy) return false;
-            adopt(s, copy);
+            adopt(L, s, copy);
         }
     } else return false;
     *out = recv;

@@ -61,7 +61,7 @@ struct Obj {
     Obj *next, *gray;
     uint32_t size;
     uint8_t type;
-    bool marked;
+    bool marked, scanned;
 };
 struct String {
     Obj obj;
@@ -148,7 +148,9 @@ struct rn_State {
     atomic_bool interrupted;
     bool initializing, writing, callback_keywords, finalizing;
     Obj *objects, *gray, *spare_arrays;
-    size_t gc_threshold;
+    enum { RN_GC_IDLE, RN_GC_MARK, RN_GC_SWEEP } gc_phase;
+    Obj *gc_scan, *gc_pending;
+    size_t gc_threshold, gc_index, gc_end;
     Hash *globals, *constants, *natives, *registry;
     int64_t next_ref;
     Class *enumerator_class, *module_class, *exception_class, *false_class, *object_class, *classes[RN_USERDATA+1];
@@ -203,6 +205,18 @@ bool rn_write(rn_State *L, const char *s, size_t len);
 bool rn_enter(rn_State *L);
 void rn_leave(rn_State *L);
 void rn_safepoint(rn_State *L);
+/* Snapshot-at-the-beginning barriers. Preserve an old edge before
+ * overwriting it. Moving a range across a partially scanned cursor
+ * requires tracing the old container once before the move. */
+void rn_gc_keep(rn_State *L, Obj *obj);
+void rn_gc_snapshot(rn_State *L, Obj *obj);
+static inline void rn_gc_preserve(rn_State *L, Value old) {
+    if (L->gc_phase == RN_GC_MARK && old.type >= RN_STRING && old.type != RN_NATIVE)
+        rn_gc_keep(L, old.as.obj);
+}
+static inline void rn_gc_before_bulk(rn_State *L, Obj *o) {
+    if (L->gc_phase == RN_GC_MARK && !o->scanned) rn_gc_snapshot(L, o);
+}
 bool rn_push(rn_State *L, Value v);
 
 /* compiler */

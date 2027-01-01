@@ -67,7 +67,7 @@ bool rn_array_set(rn_State *L, Array *a, int64_t index, Value v)
         if (!col_reserve(L, a, i + 1)) return false;
         while (a->len < i) a->items[a->len++] = rn_nil();
         a->len = i + 1;
-    }
+    } else rn_gc_preserve(L, a->items[i]);
     a->items[i] = v;
     return true;
 }

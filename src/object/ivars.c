@@ -30,6 +30,7 @@ bool rn_set_ivar(rn_State *L, Value recv, String *name, Value value)
     if (!slot) return rn_fail(L, RN_TYPE, "cannot set instance variables on this receiver");
     Value *existing = rn_shape_slot(L, recv, name);
     if (existing) {
+        rn_gc_preserve(L, *existing);
         *existing = value;
         return true;
     }

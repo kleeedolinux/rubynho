@@ -97,8 +97,10 @@ static bool transform(RN_METHOD_ARGS)
             /* The copy is private, so the block may mutate the source freely. */
             for (size_t i = 0; i < dst->len; ++i) {
                 Value *v = &dst->entries[i].value;
-                Value arg = *v;
-                if (!rn_call_proc(L, block, 1, &arg, v)) return false;
+                Value arg = *v, result;
+                if (!rn_call_proc(L, block, 1, &arg, &result)) return false;
+                rn_gc_preserve(L, arg);
+                *v = result;
             }
         }
         for (int i = 0; i < argc; ++i) {

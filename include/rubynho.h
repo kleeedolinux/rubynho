@@ -43,6 +43,7 @@ typedef struct {
     rn_Writer write;
     void *write_data;
     void *userdata; /* Host-owned context shared by native functions. */
+    size_t gc_step; /* Automatic incremental work per VM safe point. 0 selects full GC. */
 } rn_Config;
 typedef struct {
     size_t memory_used, peak_memory, collections;
@@ -63,6 +64,8 @@ size_t rn_userdatasize(const rn_State *L, int index);
 bool rn_checkuserdata(rn_State *L, int index, const rn_UserType *type, void **out);
 void rn_close(rn_State *L);
 void rn_gc(rn_State *L);
+/* Start or continue a cycle. Zero requests 64 units. True on completion. */
+bool rn_gcstep(rn_State *L, size_t work);
 rn_Stats rn_stats(const rn_State *L);
 /* The only operation allowed from another thread. Keep L alive until the
  * caller has finished. true requests cancellation until explicitly cleared. */

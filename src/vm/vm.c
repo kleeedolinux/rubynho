@@ -66,19 +66,25 @@ static Value *instance_slot(rn_State *L, Value self, Value key)
     if (self.type != RN_OBJECT || !self.as.instance ||
         key.type != RN_SYMBOL || !key.as.str || key.as.str->len >= 64)
         return NULL;
-    if (self.as.instance->shape) {
+    Hash *table = self.as.instance->ivars;
+    if (!table) return NULL;
+    /* A single field has exactly one candidate. Check it inline instead
+     * of consulting the multi-field map on every reader and writer. */
+    if (table->len != 1 && self.as.instance->shape) {
         Value *slot = rn_shape_slot(L, self, key.as.str);
         if (slot) return slot;
     }
-    Hash *table = self.as.instance->ivars;
-    if (!table || table->slots || table->len > 8) return NULL;
+    if (table->slots || table->len > 8) return NULL;
     for (size_t i = 0; i < table->len; ++i) {
         Entry *e = &table->entries[i];
         if (e->key.type != RN_SYMBOL || !e->key.as.str) continue;
         const String *s = e->key.as.str, *name = key.as.str;
         if (s == name || (s->hash == name->hash && s->len == name->len &&
-                          !memcmp(s->data, name->data, name->len)))
+                          !memcmp(s->data, name->data, name->len))) {
+            if (table->len == 1 && self.as.instance->shape && L->shapes)
+                ++L->stats.shape_hits;
             return &e->value;
+        }
     }
     return NULL;
 }
@@ -183,6 +189,7 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                 goto push;
             }
             if (!available) return rn_vm_bad(L);
+            rn_gc_preserve(L, *slot);
             *slot = stack[top - 1];
             if (pc < fn->count && fn->code[pc].op == OP_POP &&
                 !fn->code[pc].flags && !fn->code[pc].b && L->remaining) {
@@ -202,6 +209,7 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                         goto push;
                     }
                     if (!available) return rn_vm_bad(L);
+                    rn_gc_preserve(L, *slot);
                     *slot = stack[top - 1];
                     continue;
                 }

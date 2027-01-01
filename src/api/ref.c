@@ -37,7 +37,7 @@ bool rn_unref(rn_State *L, rn_Ref ref) {
     if (!L) return false;
     if (L->writing) return rn_fail(L, RN_API, "writer cannot reenter its state");
     Hash *h = L->registry;
-    if (!h || ref <= 0 || !col_remove(h, col_find(h, rn_int(ref))))
+    if (!h || ref <= 0 || !col_remove(L, h, col_find(h, rn_int(ref))))
         return rn_fail(L, RN_API, "invalid reference");
     return true;
 }

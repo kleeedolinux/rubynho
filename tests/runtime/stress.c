@@ -44,6 +44,8 @@ int main(void)
         c.memory_limit = 44000 + next_word(&seed) % 20000;
         c.instruction_limit = 1 + next_word(&seed) % 4000;
         c.output_limit = 128;
+        /* Alternate whole collections with short incremental slices. */
+        if (r & 8) c.gc_step = 1 + (r >> 4) % 32;
         c.jit = (r & 4) != 0;
         rn_State *L = rn_newstate(&c);
         if (!L) continue;

@@ -80,6 +80,7 @@ static bool splice(rn_State *L, Array *a, size_t pos, size_t remove, Value rhs)
         return rn_fail(L, RN_RANGE, "array too large");
     size_t length = pos + insert + tail;
     if (!rn_charge(L, gap + insert + tail) || !col_reserve(L, a, length)) return false;
+    rn_gc_before_bulk(L, &a->obj);
     if (tail && insert != remove)
         memmove(a->items + pos + insert, a->items + pos + remove, tail * sizeof(Value));
     for (size_t i = a->len; i < pos; ++i) a->items[i] = rn_nil();
@@ -129,6 +130,7 @@ static bool slice(rn_State *L, Array *a, int keys, const Value *argv,
     if (cut && n) {
         size_t tail = available - n;
         if (!rn_charge(L, tail)) return false;
+        rn_gc_before_bulk(L, &a->obj);
         if (tail) memmove(a->items + pos, a->items + pos + n, tail * sizeof(Value));
         a->len -= n;
     }

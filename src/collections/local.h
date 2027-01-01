@@ -11,7 +11,7 @@ size_t col_find(const Hash *h, Value key);
 bool col_get(rn_State *L, Hash *h, Value key, Value *out);
 bool col_lookup(rn_State *L, const Hash *h, Value key, size_t *index);
 void col_reindex(Hash *h);
-bool col_remove(Hash *h, size_t i);
+bool col_remove(rn_State *L, Hash *h, size_t i);
 bool col_as_index(rn_State *L, Value v, int64_t *index);
 bool col_dig(rn_State *L, Value recv, int argc, const Value *argv, Value *out);
 bool col_mutate(RN_METHOD_ARGS);

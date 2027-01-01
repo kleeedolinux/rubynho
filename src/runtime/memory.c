@@ -68,6 +68,9 @@ void *rn_alloc_obj(rn_State *L, rn_Type type, size_t size)
     }
     obj->size = (uint32_t)size;
     obj->type = (uint8_t)type;
+    /* Objects allocated while marking survive this cycle. Sweep uses a
+     * detached list, so allocations during sweep already belong to the next. */
+    obj->marked = obj->scanned = L->gc_phase == RN_GC_MARK;
     obj->next = L->objects;
     L->objects = obj;
 #ifdef RN_GC_STRESS

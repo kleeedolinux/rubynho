@@ -45,7 +45,10 @@ RN_VM_INLINE bool special_group(rn_State *L, Frame *f, const Insn *ops,
             f->line = ops[i].line;
             return rn_fail(L, RN_LIMIT, "execution interrupted");
         }
-        if (i == 2 && target) *target = result;
+        if (i == 2 && target) {
+            rn_gc_preserve(L, *target);
+            *target = result;
+        }
     }
     f->line = ops[count - 1].line;
     L->remaining -= count;

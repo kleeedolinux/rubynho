@@ -53,6 +53,7 @@ static bool sort_array(rn_State *L, Array *a, Value block, bool by, bool bang, V
     }
     for (size_t width = stride; width < len; width *= 2) {
         if (!rn_charge(L, n)) return false;
+        rn_gc_before_bulk(L, &dst->obj);
         dst->len = 0;
         while (dst->len < len) {
             size_t left = dst->len, mid = left + width;
@@ -74,11 +75,13 @@ static bool sort_array(rn_State *L, Array *a, Value block, bool by, bool bang, V
         dst = tmp;
     }
     if (by) {
+        rn_gc_before_bulk(L, &src->obj);
         for (size_t i = 0; i < len; i += 2) src->items[i / 2] = src->items[i];
         src->len = n;
     }
     if (bang) {
         if (!col_reserve(L, a, n)) return false;
+        rn_gc_before_bulk(L, &a->obj);
         if (n) memcpy(a->items, src->items, n * sizeof(Value));
         a->len = n;
     }

@@ -60,7 +60,7 @@ static bool remove_entry(rn_State *L, Hash *h, size_t i, bool pair, Value *out)
     } else {
         *out = e->value;
     }
-    return col_remove(h, i);
+    return col_remove(L, h, i);
 }
 
 bool col_hash_access(RN_METHOD_ARGS)
@@ -93,6 +93,7 @@ bool col_hash_access(RN_METHOD_ARGS)
             pair->items[1] = proc ? argv[0] : rn_nil();
             pair->len = 2;
         }
+        rn_gc_preserve(L, rn_obj(RN_ARRAY, h->defaults));
         h->defaults = pair;
         *out = argv[0];
     } else if (rn_name_is(name, "key?") || rn_name_is(name, "has_key?") ||
@@ -140,6 +141,7 @@ bool col_hash_access(RN_METHOD_ARGS)
         if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
         if (h->len) {
             if (h->slots && !rn_charge(L, h->cap * 2)) return false;
+            rn_gc_before_bulk(L, &h->obj);
             h->len = 0;
             col_reindex(h);
         }

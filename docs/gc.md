@@ -1,0 +1,73 @@
+# Scheduling garbage collection
+
+Rubynho uses a non-moving, iterative mark-and-sweep collector per state.
+The default mode favors throughput and performs a full collection at a VM
+safe point when tracked memory reaches the next threshold. Games can spread
+this work over many calls by choosing a positive `gc_step` when opening
+the state.
+
+```c
+#include "rubynho.h"
+
+rn_State *open_world(void)
+{
+    rn_Config cfg = rn_default_config();
+    cfg.gc_step = 32;
+    return rn_newstate(&cfg);
+}
+
+bool end_frame(rn_State *L)
+{
+    return rn_gcstep(L, 128);
+}
+```
+
+In this example an automatic collection advances by at most 32 units per
+safe point. The optional end-of-frame call schedules up to 128 additional
+units. A call on an idle state starts a new cycle. A call on a busy collector
+continues the current one. A true result means that cycle finished, so
+the next call would start a new one. Work of zero requests 64 units.
+
+Manual steps also work with the default configuration. If the heap reaches
+its threshold during a manually started cycle, the VM helps finish it at
+safe points, using 64 units when no automatic step size was configured.
+Use `rn_gc(L)` between levels to finish any partial cycle and perform a
+fresh full collection. Closing a state always releases both heap lists and
+runs outstanding finalizers.
+
+## What a step covers
+
+One unit snapshots the roots, traces one small object, visits up to 16
+values or eight hash entries in a larger object, changes phase, or sweeps
+one object. The root snapshot includes the stack, live frames, state
+tables, pending exception and unwind values. A partially scanned array or
+hash can grow between steps. Its cursor is an index into the current
+storage, with the scan length fixed when that object was first visited.
+
+During marking the VM preserves overwritten references. A bulk edit that
+moves entries across the cursor traces an unscanned container once before
+moving its data. New allocations made during marking survive that cycle.
+During sweep, new allocations go on a separate list. Objects dropped after
+the root snapshot can remain until the next cycle. Leave memory headroom
+for this overlap, especially at small step sizes. The hard allocation quota
+still applies.
+
+The work count is a scheduling aid. Elapsed time varies with root count,
+allocator cost, page release and host finalizers. A bulk edit can add work
+to the mutating instruction outside the step. There is no hard time bound.
+Use short, non-reentrant [userdata finalizers](userdata.md) and schedule
+expensive host jobs separately.
+
+## Measuring
+
+```sh
+make bench-pauses
+build/rubynho --stats --gc-step 32 bench/gc.rb
+```
+
+`rn_stats(L).gc_steps` counts incremental calls, including automatic ones.
+`gc_max_step` records the most units performed in one such call. Full
+collection work is excluded. The cumulative `collections` count includes
+all completed cycles. The [pause benchmark](../bench/pauses.c) times
+individual host calls with a monotonic clock and reports both the longest
+call and total collector time for each mode.

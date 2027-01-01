@@ -78,9 +78,10 @@ void col_reindex(Hash *h)
         place(h->slots, h->cap, h->entries[i].hash, i);
 }
 
-bool col_remove(Hash *h, size_t i)
+bool col_remove(rn_State *L, Hash *h, size_t i)
 {
     if (!h || i >= h->len) return false;
+    rn_gc_before_bulk(L, &h->obj);
     size_t tail = --h->len - i;
     if (tail) memmove(h->entries + i, h->entries + i + 1, tail * sizeof(Entry));
     col_reindex(h);
@@ -125,6 +126,7 @@ bool rn_hash_set(rn_State *L, Hash *h, Value key, Value value)
     size_t i;
     if (!position(h, key, hash, L, &i, NULL, 0)) return false;
     if (i != SIZE_MAX) {
+        rn_gc_preserve(L, h->entries[i].value);
         h->entries[i].value = value;
         return true;
     }

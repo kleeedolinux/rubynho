@@ -49,6 +49,9 @@ static bool take_end(rn_State *L, Array *a, bool front,
     } else {
         *out = count ? a->items[start] : rn_nil();
     }
+    if (front && count) rn_gc_before_bulk(L, &a->obj);
+    else if (L->gc_phase == RN_GC_MARK && !a->obj.scanned)
+        for (size_t i = left; i < a->len; ++i) rn_gc_preserve(L, a->items[i]);
     if (front && count && left)
         memmove(a->items, a->items + count, left * sizeof(Value));
     a->len = left;
@@ -80,6 +83,7 @@ static bool delete_value(rn_State *L, Array *a, Value target, Value block, Value
         }
     }
     if (found) {
+        rn_gc_before_bulk(L, &a->obj);
         size_t kept = 0;
         for (size_t i = 0; i < a->len; ++i)
             if (!(bits[i / 8] & (1u << (i % 8)))) a->items[kept++] = a->items[i];
@@ -110,6 +114,7 @@ bool col_mutate(RN_METHOD_ARGS)
             if (!rn_array_push(L, a, argv[0])) return false;
         } else if (n) {
             if (!col_reserve(L, a, a->len + n)) return false;
+            if (front) rn_gc_before_bulk(L, &a->obj);
             if (front && a->len)
                 memmove(a->items + n, a->items, a->len * sizeof(Value));
             memcpy(a->items + (front ? 0 : a->len), argv, n * sizeof(Value));
@@ -119,6 +124,7 @@ bool col_mutate(RN_METHOD_ARGS)
         return take_end(L, a, rn_name_is(name, "shift"), argc, argv, out);
     } else if (rn_name_is(name, "clear")) {
         if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
+        rn_gc_before_bulk(L, &a->obj);
         a->len = 0;
     } else if (rn_name_is(name, "replace")) {
         if (argc != 1) return rn_fail(L, RN_ARGUMENT, "expected one argument");
@@ -126,6 +132,7 @@ bool col_mutate(RN_METHOD_ARGS)
         const Array *src = argv[0].as.array;
         if (a != src) {
             if (!rn_charge(L, src->len) || !col_reserve(L, a, src->len)) return false;
+            rn_gc_before_bulk(L, &a->obj);
             if (src->len) memcpy(a->items, src->items, src->len * sizeof(Value));
             a->len = src->len;
         }
@@ -139,6 +146,7 @@ bool col_mutate(RN_METHOD_ARGS)
             size_t pos = (size_t)index;
             size_t tail = a->len - pos - 1;
             if (!rn_charge(L, tail)) return false;
+            rn_gc_before_bulk(L, &a->obj);
             *out = a->items[pos];
             if (tail) memmove(a->items + pos, a->items + pos + 1, tail * sizeof(Value));
             --a->len;
@@ -150,6 +158,7 @@ bool col_mutate(RN_METHOD_ARGS)
     } else if (rn_name_is(name, "reverse!")) {
         if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
         if (!rn_charge(L, a->len)) return false;
+        rn_gc_before_bulk(L, &a->obj);
         for (size_t i = 0; i < a->len / 2; ++i) {
             size_t j = a->len - 1 - i;
             Value tmp = a->items[i];
@@ -190,7 +199,10 @@ bool col_filter(RN_METHOD_ARGS)
     *out = recv;
     if (!map) {
         if (a->len == kept && name->data[name->len - 1] == '!') *out = rn_nil();
-        if (kept < a->len) a->len = kept;
+        if (kept < a->len) {
+            rn_gc_before_bulk(L, &a->obj);
+            a->len = kept;
+        }
     }
     return true;
 }

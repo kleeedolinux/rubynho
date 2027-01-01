@@ -56,6 +56,7 @@ static bool insert_chain(rn_State *L, Class *host, Class *mod, Edit **edits)
         if (!entry) return false;
         *entry = (Edit){cursor, *edits};
         *edits = entry;
+        rn_gc_preserve(L, rn_obj(RN_CLASS, cursor->super));
         cursor->super = node;
         cursor = node;
     }
@@ -69,12 +70,17 @@ static bool mixin(rn_State *L, Class *owner, Class *mod)
     /* Only a module previously included elsewhere may have proxies to
      * update. No safe points or Ruby calls occur until publication. */
     if (ok && edits && owner->included) {
-        for (Obj *o = L->objects; o; o = o->next) {
-            if (!rn_charge(L, 1)) { ok = false; break; }
-            if (o->type == RN_CLASS && ((Class *)o)->origin == owner &&
-                !insert_chain(L, (Class *)o, mod, &edits)) {
-                ok = false;
-                break;
+        /* While sweeping, a dead object's referents may already be gone. */
+        Obj *lists[] = { L->objects, L->gc_pending };
+        for (unsigned i = 0; ok && i < 2; ++i) {
+            for (Obj *o = lists[i]; o; o = o->next) {
+                if (!rn_charge(L, 1)) { ok = false; break; }
+                if (i && !o->marked) continue;
+                if (o->type == RN_CLASS && ((Class *)o)->origin == owner &&
+                    !insert_chain(L, (Class *)o, mod, &edits)) {
+                    ok = false;
+                    break;
+                }
             }
         }
     }

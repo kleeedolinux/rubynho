@@ -141,6 +141,11 @@ void rn_release_spares(rn_State *L)
 void rn_destroy_heap(rn_State *L)
 {
     rn_release_spares(L);
+    while (L->gc_pending) {
+        Obj *dead = L->gc_pending;
+        L->gc_pending = dead->next;
+        destroy(L, dead);
+    }
     while (L->objects) {
         Obj *dead = L->objects;
         L->objects = dead->next;
@@ -148,9 +153,8 @@ void rn_destroy_heap(rn_State *L)
     }
 }
 
-static void collect_heap(rn_State *L, bool automatic)
+static void mark_roots(rn_State *L)
 {
-    if (!L || L->writing || L->initializing) return;
     rn_release_spares(L);
     rn_invalidate_dispatch(L);
     gc_values(L, L->stack, L->top);
@@ -175,6 +179,33 @@ static void collect_heap(rn_State *L, bool automatic)
     visit(L, L->pending_exception);
     visit(L, L->unwind_target);
     visit(L, L->unwind_value);
+}
+
+static void gc_finish(rn_State *L, size_t retained)
+{
+    L->stats.collections++;
+    /* Double the live heap while small, then use smaller proportional
+     * growth. Keep a gap near the quota to avoid rescanning on every op. */
+    size_t used = L->stats.memory_used - retained;
+    size_t room = L->config.memory_limit - used;
+    size_t growth = used < 262144 ? used : used / 2;
+    if (growth > room / 2) growth = room / 2;
+    if (growth < 8192) growth = room < 8192 ? room : 8192;
+    /* Keep headroom for unrelated allocations without immediately
+     * triggering another collection on a full list of spare cells. */
+    while (retained > growth - growth / 8) {
+        Obj *cell = L->spare_arrays;
+        L->spare_arrays = cell->next;
+        retained -= cell->size;
+        rn_resize(L, cell, cell->size, 0);
+    }
+    L->gc_threshold = used + growth;
+    if (!room) L->gc_threshold = SIZE_MAX;
+}
+
+static void collect_heap(rn_State *L, bool automatic)
+{
+    mark_roots(L);
     while (L->gray) {
         Obj *o = L->gray;
         L->gray = o->gray;
@@ -203,32 +234,137 @@ static void collect_heap(rn_State *L, bool automatic)
             } else destroy(L, o);
         }
     }
-    L->stats.collections++;
-    /* Double the live heap while small, then use smaller proportional
-     * growth. Keep a gap near the quota to avoid rescanning on every op. */
-    size_t used = L->stats.memory_used - retained;
-    size_t room = L->config.memory_limit - used;
-    size_t growth = used < 262144 ? used : used / 2;
-    if (growth > room / 2) growth = room / 2;
-    if (growth < 8192) growth = room < 8192 ? room : 8192;
-    /* Keep headroom for unrelated allocations without immediately
-     * triggering another collection on a full list of spare cells. */
-    while (retained > growth - growth / 8) {
-        Obj *cell = L->spare_arrays;
-        L->spare_arrays = cell->next;
-        retained -= cell->size;
-        rn_resize(L, cell, cell->size, 0);
+    gc_finish(L, retained);
+}
+
+void rn_gc_keep(rn_State *L, Obj *obj)
+{
+    mark(L, obj);
+}
+
+void rn_gc_snapshot(rn_State *L, Obj *obj)
+{
+    mark(L, obj);
+    gc_trace(L, obj);
+    obj->scanned = true;
+}
+
+/* A scan cursor never keeps pointers into storage that a script can
+ * reallocate. Bound the original extent so repeated appends cannot
+ * indefinitely extend the current mark. */
+static bool trace_part(rn_State *L, Obj *o)
+{
+    if (o->scanned) return true;
+    const Value *values = NULL;
+    size_t count;
+    switch (o->type) {
+    case RN_ARRAY:
+        values = ((Array *)o)->items;
+        count = ((Array *)o)->len;
+        break;
+    case RN_HASH:
+        if (!L->gc_index) mark(L, ((Hash *)o)->defaults);
+        count = ((Hash *)o)->len;
+        break;
+    case RN_FUNCTION: {
+        Function *fn = (Function *)o;
+        if (!L->gc_index) {
+            mark(L, fn->name);
+            mark(L, fn->source);
+        }
+        values = fn->constants;
+        count = fn->const_count;
+        break;
     }
-    L->gc_threshold = used + growth;
-    if (!room) L->gc_threshold = SIZE_MAX;
+    case RN_ENV:
+        if (!L->gc_index) mark(L, ((Env *)o)->parent);
+        values = ((Env *)o)->values;
+        count = ((Env *)o)->count;
+        break;
+    default:
+        gc_trace(L, o);
+        return true;
+    }
+    if (!L->gc_index || count < L->gc_end) L->gc_end = count;
+    size_t chunk = o->type == RN_HASH ? 8 : 16;
+    for (size_t n = 0; n < chunk && L->gc_index < L->gc_end; ++n) {
+        size_t i = L->gc_index++;
+        if (o->type == RN_HASH) {
+            Entry *entry = &((Hash *)o)->entries[i];
+            visit(L, entry->key);
+            visit(L, entry->value);
+        } else visit(L, values[i]);
+    }
+    return L->gc_index >= L->gc_end;
+}
+
+static void gc_unit(rn_State *L)
+{
+    if (L->gc_phase == RN_GC_IDLE) {
+        mark_roots(L);
+        L->gc_phase = RN_GC_MARK;
+        return;
+    }
+    if (L->gc_phase == RN_GC_MARK) {
+        if (!L->gc_scan && L->gray) {
+            L->gc_scan = L->gray;
+            L->gray = L->gray->gray;
+            L->gc_index = 0;
+        }
+        if (L->gc_scan) {
+            if (trace_part(L, L->gc_scan)) {
+                L->gc_scan->scanned = true;
+                L->gc_scan = NULL;
+            }
+            return;
+        }
+        rn_invalidate_dispatch(L);
+        L->gc_pending = L->objects;
+        L->objects = NULL;
+        L->gc_phase = RN_GC_SWEEP;
+        return;
+    }
+    Obj *o = L->gc_pending;
+    if (o) {
+        L->gc_pending = o->next;
+        if (o->marked) {
+            o->marked = o->scanned = false;
+            o->next = L->objects;
+            L->objects = o;
+        } else destroy(L, o);
+    }
+    if (!L->gc_pending) {
+        L->gc_phase = RN_GC_IDLE;
+        gc_finish(L, 0);
+    }
+}
+
+bool rn_gcstep(rn_State *L, size_t work)
+{
+    if (!L || L->writing || L->initializing || L->finalizing) return false;
+    if (!work) work = 64;
+    size_t units = 0;
+    do {
+        gc_unit(L);
+        ++units;
+    } while (L->gc_phase != RN_GC_IDLE && units < work);
+    ++L->stats.gc_steps;
+    if (units > L->stats.gc_max_step) L->stats.gc_max_step = units;
+    return L->gc_phase == RN_GC_IDLE;
 }
 
 void rn_gc(rn_State *L)
 {
+    if (!L || L->writing || L->initializing || L->finalizing) return;
+    /* Finish any prior snapshot, then also free objects dropped since it. */
+    while (L->gc_phase != RN_GC_IDLE) gc_unit(L);
     collect_heap(L, false);
 }
 
 void rn_safepoint(rn_State *L)
 {
-    if (L->stats.memory_used >= L->gc_threshold) collect_heap(L, true);
+    if (L->stats.memory_used < L->gc_threshold || L->writing || L->initializing) return;
+    if (L->config.gc_step || L->gc_phase != RN_GC_IDLE) {
+        if (!rn_gcstep(L, L->config.gc_step)) L->gc_threshold = 0;
+    } else collect_heap(L, true);
 }

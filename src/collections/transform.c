@@ -49,6 +49,7 @@ static bool flatten(rn_State *L, Array *a, Value level, bool bang, Value *out)
 
     /* Commit only after successful traversal, preserving receiver identity. */
     if (bang) {
+        rn_gc_before_bulk(L, &a->obj);
         if (rn_array_embedded(result)) {
             /* Its initial capacity was a->len. The receiver already fits. */
             if (result->len) memcpy(a->items, result->items, result->len * sizeof(Value));
@@ -139,6 +140,7 @@ static bool indexed(rn_State *L, Array *a, Value block, bool pairs, bool bang, V
         *out = rn_nil();
         return true;
     }
+    if (bang) rn_gc_before_bulk(L, &a->obj);
     Array *result = bang ? a : rn_array(L, h->len);
     if (!result || !col_reserve(L, result, h->len)) return false;
     for (size_t i = 0; i < h->len; ++i) result->items[i] = h->entries[i].value;
@@ -169,6 +171,7 @@ bool col_transform(RN_METHOD_ARGS)
     if (pairs || (uniq && a->len > 1)) return indexed(L, a, block, pairs, bang, out);
 
     if (!rn_charge(L, a->len)) return false;
+    if (bang) rn_gc_before_bulk(L, &a->obj);
     Array *result = bang ? a : rn_array(L, a->len);
     if (!result) return false;
     size_t count = 0;
