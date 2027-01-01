@@ -45,14 +45,16 @@ with one exit comparison (`<`, `<=`, `>`, `>=`, `==`, or `!=`).
 Supported operands include signed 64-bit integer constants and locals
 in the current scope. Operations include assignment, addition,
 subtraction, multiplication, signed floor division, negation, bitwise
-operations and remainders with a positive constant divisor. Captured outer
+operations and signed remainders. Captured outer
 variables and general method calls continue in the VM.
 
-Integer division accepts constants and computed divisors of either sign.
+Integer division and remainder accept constants and computed divisors
+of either sign. Only a positive constant power of two becomes a bit mask.
 For example, `-7 / 3` and `7 / -3` both produce `-3`. A zero divisor
 or `INT64_MIN / -1` exits before the C division. The interpreter replays
 that iteration to raise `ZeroDivisionError` or promote the result to a
 larger integer. Earlier completed iterations keep their writes and charges.
+The corresponding `INT64_MIN % -1` returns zero without using C remainder.
 
 For a straight-line loop over one array local, the portable evaluator can
 compile integer reads and one in-bounds integer write per iteration. It
@@ -112,7 +114,7 @@ The portable evaluator supports one additional integer comparison in
 the loop body, such as an `if` or `unless`. It compiles both paths,
 executes the common prefix once per iteration, and runs only the selected
 branch. Native mode uses the portable evaluator for these branches,
-division and remainders whose divisors are not powers of two.
+division and remainders that cannot be reduced to a bit mask.
 
 With a nonnegative counter increasing by one, the compiler can count
 the matching iterations of a periodic condition such as `i % 3 == 0`
@@ -122,6 +124,42 @@ saved it. To rule out an overflow hidden by later cancellation, it
 checks each path's contribution in isolation and their combined effect.
 The terms on each path have one sign, so these endpoints and the starting
 value bound every prefix of the batch.
+
+### Summing quotients and remainders
+
+With a fixed nonzero divisor and a counter that increases by one, the
+portable evaluator can sum consecutive floor quotients or remainders in
+groups. The [division workload](../bench/division.rb) uses a counter
+comparison to switch from addition to subtraction.
+
+```ruby
+i = 0
+sum = 0
+while i < 2000000
+  part = i / 7
+  if i >= 1500000
+    sum -= part
+  else
+    sum += part
+  end
+  i += 1
+end
+puts sum # 35713785715
+```
+
+The compiler splits a batch at zero and wherever the counter or its
+quotient changes its relation to the comparison target. Each interval
+then adds or subtracts terms of one sign. Checking every endpoint
+catches overflow that the final sum alone could hide. Within an interval
+the evaluator counts the initial partial period, full periods and tail.
+For negative divisors it can reflect the interval and reverse the sign
+of the remainders. The last computed quotient or remainder stays visible.
+
+If a bound, divisor or stride changes, or the grouped arithmetic cannot
+be proven safe, evaluation falls back to individual operations. The
+[division tests](../tests/jit/divmod.c) check the scalar and grouped
+results, charged work, exceptional exits and partial writes at individual
+instruction limits.
 
 ### Object calls
 

@@ -40,7 +40,7 @@ int main(void)
     REJECT(branch = 2);
     REJECT(branch = UINT8_MAX);
     REJECT(ops[1].op = OP_MOD); /* zero divisor */
-    REJECT(ops[1] = ((JOp){OP_MOD, J_TEMP, 0, 1})); /* variable divisor */
+    REJECT(ops[1] = ((JOp){OP_MOD, J_TEMP, 0, 2})); /* unmapped variable divisor */
     REJECT(nlocals = 0);
     REJECT(nlocals = J_LOCALS + 1);
     REJECT(nconstants = J_CONST + 1);
@@ -60,5 +60,14 @@ int main(void)
     REJECT(output[0] = J_TEMP + 2);
     REJECT(output[0] = UINT8_MAX);
 #undef REJECT
+    /* Only the checked portable evaluator can accept a variable divisor. */
+    JTrace dynamic = good;
+    dynamic.ops[1] = (JOp){OP_MOD, J_TEMP, 0, 1};
+    uint8_t code[J_CODE];
+    int64_t slots[J_SLOTS] = {-5, 0};
+    if (!j_valid(&dynamic) || j_arm64(&dynamic, code) || j_x64(&dynamic, code) ||
+        j_portable(&dynamic, slots, 1) || slots[0] != -5) return EXIT_FAILURE;
+    slots[1] = -3;
+    if (j_portable(&dynamic, slots, 1) != 1 || slots[0] != -2) return EXIT_FAILURE;
     return EXIT_SUCCESS;
 }

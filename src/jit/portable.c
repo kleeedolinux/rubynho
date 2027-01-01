@@ -165,6 +165,37 @@ static bool translations(const JTrace *a, const JTrace *b, int64_t *slots,
     return true;
 }
 
+/* Sum n successive quotients or remainders. Reflect a negative divisor
+ * and visit that interval backwards, negating only the remainder sum.
+ * Split the sequence into the first run, whole periods and a final tail.
+ * n <= INT32_MAX bounds each triangle and the sum of all quotient bumps. */
+static bool divmod_sum(Op op, int64_t first, int64_t n, int64_t d, int64_t *out)
+{
+    bool reflect = d < 0;
+    if (reflect) {
+        if (d == INT64_MIN || first == INT64_MIN) return false;
+        first = -(first + (n - 1));
+        d = -d;
+    }
+    int64_t r;
+    if (!num_divmod_small(OP_MOD, first, d, &r)) return false;
+    int64_t head = d - r < n ? d - r : n;
+    int64_t left = n - head, periods = left / d, tail = left % d;
+    if (op == OP_DIV) {
+        int64_t q, base;
+        int64_t bumps = left + d * (periods * (periods - 1) / 2) + periods * tail;
+        return num_divmod_small(OP_DIV, first, d, &q) &&
+               !mul_overflow(q, n, &base) && !add_overflow(base, bumps, out);
+    }
+    int64_t prefix;
+    if (!series(r, 1, head, &prefix)) return false;
+    /* If a whole period fits, d <= n. Otherwise avoid computing d*d. */
+    int64_t full = periods ? (periods * d) * (d - 1) / 2 : 0;
+    if (add_overflow(prefix, full + tail * (tail - 1) / 2, out)) return false;
+    if (reflect) *out = -*out;
+    return true;
+}
+
 /* The matching counter values of i % period == target form an arithmetic
  * progression. A nonnegative counter and unit stride let us bound both
  * arms independently. Masks of the form 2^k - 1 have the same period. */
@@ -205,8 +236,15 @@ static bool periodic_sum(const JTrace *a, const JTrace *b, int64_t *slots,
                 if (!series(start, 1, n, &total)) return false;
                 total -= matching;
             }
-        } else if (op.rhs == filter.dst || mul_overflow(slots[op.rhs], runs, &total))
-            return false;
+        } else if (op.rhs == filter.dst) {
+            int64_t matching;
+            if (mul_overflow(target, hits, &matching)) return false;
+            total = matching;
+            if (p) {
+                if (!divmod_sum(OP_MOD, start, n, period, &total)) return false;
+                total -= matching;
+            }
+        } else if (mul_overflow(slots[op.rhs], runs, &total)) return false;
         if (!add_path(slots[acc], &sum, op.op, total)) return false;
     }
     slots[guard.lhs] = start + n;
@@ -218,23 +256,106 @@ static bool periodic_sum(const JTrace *a, const JTrace *b, int64_t *slots,
     return true;
 }
 
+static bool jit_compare(uint8_t op, int64_t x, int64_t y)
+{
+    switch (op) {
+    case OP_EQ: return x == y;
+    case OP_NE: return x != y;
+    case OP_LT: return x < y;
+    case OP_LE: return x <= y;
+    case OP_GT: return x > y;
+    default: return x >= y; /* OP_GE, validated by j_valid */
+    }
+}
+
+/* Split a unit-stride reduction at zero and at both sides of an optional
+ * comparison. In each interval one arm runs, and its terms have one sign.
+ * Checking every interval endpoint catches overflow even if later updates
+ * would cancel it. Publish only after the entire batch has succeeded. */
+static bool interval_sum(const JTrace *a, const JTrace *b, int64_t *slots,
+                         unsigned acc, size_t limit, size_t *spent, size_t *done)
+{
+    JOp guard = a->ops[0], filter = a->ops[1], check = a->ops[2];
+    if (slots[a->ops[a->nops - 1].rhs] != 1) return false;
+    int64_t first = slots[guard.lhs], sum = slots[acc], d = slots[filter.rhs];
+    int64_t n = batch_count(first, slots[guard.rhs], 1, limit);
+    if (!n) return false;
+    Op op = (Op)filter.op;
+    if (op == OP_AND) {
+        if (d < 0 || d == INT64_MAX || (d & (d + 1))) return false;
+        ++d;
+        op = OP_MOD;
+    }
+    if (!d || (d == -1 && first == INT64_MIN && op == OP_DIV)) return false;
+    int64_t end = first + n, last;
+    if (!num_divmod_small(op, end - 1, d, &last)) return false;
+    bool quotient = a->branch && check.lhs == filter.dst;
+    if (quotient && op != OP_DIV) return false;
+    size_t work = 0;
+    for (int64_t i = first; i < end;) {
+        int64_t stop = i < 0 && end > 0 ? 0 : end;
+        const JTrace *path = a;
+        if (a->branch) {
+            int64_t value = i, target = slots[check.rhs];
+            if (quotient && !num_divmod_small(OP_DIV, i, d, &value)) return false;
+            if (!jit_compare(check.op, value, target)) path = b;
+            /* The comparison operand is monotone. Find the first index
+             * whose relation to the target (<, =, >) changes. */
+            if (quotient) {
+                int64_t lo = i + 1;
+                while (lo < stop) {
+                    int64_t mid = lo + (stop - lo) / 2, q;
+                    if (!num_divmod_small(OP_DIV, mid, d, &q)) return false;
+                    if ((q < target) == (value < target) && (q > target) == (value > target))
+                        lo = mid + 1;
+                    else stop = mid;
+                }
+            } else if (i < target && target < stop) stop = target;
+            else if (i == target) stop = i + 1;
+            work += (size_t)(stop - i) * path->cost;
+        }
+        if (!a->branch || path->nops == 5) {
+            JOp update = path->ops[path->nops - 2];
+            int64_t runs = stop - i, amount;
+            if (update.rhs == filter.dst) {
+                if (!divmod_sum(op, i, runs, d, &amount)) return false;
+            } else if (update.rhs == guard.lhs) {
+                if (!divmod_sum(OP_DIV, i, runs, 1, &amount)) return false;
+            } else if (mul_overflow(slots[update.rhs], runs, &amount)) return false;
+            if (update.op == OP_ADD ? add_overflow(sum, amount, &sum)
+                                    : sub_overflow(sum, amount, &sum)) return false;
+        }
+        i = stop;
+    }
+    slots[guard.lhs] = end;
+    slots[acc] = sum;
+    for (unsigned i = 0; i < a->nlocals; ++i)
+        if (a->output[i] == filter.dst) slots[i] = last;
+    if (spent) *spent = work;
+    *done = (size_t)n;
+    return true;
+}
+
 /* Both paths can use the counter or its transformed value to choose an
  * arm and update the sum. Only hoist inputs left unchanged by both arms.
  * Keep the two bytecode costs distinct, even if one arm is empty. */
 static bool filtered_sum(const JTrace *a, const JTrace *b, int64_t *slots,
                          size_t limit, size_t *spent, size_t *done)
 {
-    if (a->branch != 3 || (a->nops != 4 && a->nops != 5) ||
-        (b->nops != 4 && b->nops != 5) || (a->nops == 4 && b->nops == 4))
+    if (!a->branch) {
+        if (a->nops != 4) return false;
+    } else if (a->branch != 3 || (a->nops != 4 && a->nops != 5) ||
+               (b->nops != 4 && b->nops != 5) || (a->nops == 4 && b->nops == 4))
         return false;
     const JOp guard = a->ops[0], filter = a->ops[1], check = a->ops[2];
-    unsigned index = guard.lhs, acc = (a->nops == 5 ? a : b)->ops[3].lhs;
+    unsigned index = guard.lhs;
+    unsigned acc = a->branch ? (a->nops == 5 ? a : b)->ops[3].lhs : a->ops[2].lhs;
     if (guard.op != OP_LT || index >= a->nlocals || acc >= a->nlocals ||
         acc == index || !fixed_in_pair(a, b, guard.rhs) ||
         (filter.op != OP_MOD && filter.op != OP_AND && filter.op != OP_DIV) ||
         filter.lhs != index || !fixed_in_pair(a, b, filter.rhs) ||
-        (check.lhs != filter.dst && check.lhs != index) ||
-        !fixed_in_pair(a, b, check.rhs))
+        (a->branch && ((check.lhs != filter.dst && check.lhs != index) ||
+                       !fixed_in_pair(a, b, check.rhs))))
         return false;
 
     const JTrace *paths[2] = {a, b};
@@ -244,15 +365,15 @@ static bool filtered_sum(const JTrace *a, const JTrace *b, int64_t *slots,
         if (i == index || i == acc || (!a->output[i] && !b->output[i])) continue;
         if (a->output[i] != filter.dst || b->output[i] != filter.dst) return false;
     }
-    for (unsigned p = 0; p < 2; ++p) {
+    for (unsigned p = 0; p < (a->branch ? 2u : 1u); ++p) {
         const JTrace *t = paths[p];
         JOp step = t->ops[t->nops - 1];
         if (step.op != OP_ADD || step.lhs != index || step.rhs != stride ||
             t->output[index] != step.dst) return false;
-        if (t->nops == 4) {
+        if (a->branch && t->nops == 4) {
             if (t->output[acc]) return false;
         } else {
-            JOp update = t->ops[3];
+            JOp update = t->ops[t->nops - 2];
             if ((update.op != OP_ADD && update.op != OP_SUB) || update.lhs != acc ||
                 t->output[acc] != update.dst ||
                 (update.rhs != index && update.rhs != filter.dst &&
@@ -261,31 +382,21 @@ static bool filtered_sum(const JTrace *a, const JTrace *b, int64_t *slots,
         }
     }
 
-    if (periodic_sum(a, b, slots, acc, limit, spent, done)) return true;
+    if (a->branch && periodic_sum(a, b, slots, acc, limit, spent, done)) return true;
+    if (interval_sum(a, b, slots, acc, limit, spent, done)) return true;
+    if (!a->branch) return false;
     const int64_t divisor = slots[filter.rhs], target = slots[check.rhs];
-    if (filter.op == OP_MOD && divisor <= 0) return false;
     int64_t value = slots[index], sum = slots[acc], last = 0;
     size_t n = 0;
     for (; n < limit && value < slots[guard.rhs]; ++n) {
         int64_t key = value & divisor;
         if (filter.op == OP_MOD) {
-            key = value % divisor;
-            if (key < 0) key += divisor;
+            if (!num_divmod_small(OP_MOD, value, divisor, &key)) break;
         } else if (filter.op == OP_DIV) {
             if (!num_divmod_small(OP_DIV, value, divisor, &key)) break;
         }
         int64_t tested = check.lhs == index ? value : key;
-        bool matched;
-        switch (check.op) {
-        case OP_EQ: matched = tested == target; break;
-        case OP_NE: matched = tested != target; break;
-        case OP_LT: matched = tested < target; break;
-        case OP_LE: matched = tested <= target; break;
-        case OP_GT: matched = tested > target; break;
-        case OP_GE: matched = tested >= target; break;
-        default: return false;
-        }
-        const JTrace *t = matched ? a : b;
+        const JTrace *t = jit_compare(check.op, tested, target) ? a : b;
         int64_t next, total = sum;
         if (add_overflow(value, slots[stride], &next)) break;
         if (t->nops == 5) {
@@ -357,8 +468,8 @@ static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots
             case OP_ADD: if (add_overflow(a, b, &slots[op.dst])) return done; break;
             case OP_SUB: if (sub_overflow(a, b, &slots[op.dst])) return done; break;
             case OP_MUL: if (mul_overflow(a, b, &slots[op.dst])) return done; break;
-            case OP_DIV:
-                if (!num_divmod_small(OP_DIV, a, b, &slots[op.dst])) return done;
+            case OP_DIV: case OP_MOD:
+                if (!num_divmod_small((Op)op.op, a, b, &slots[op.dst])) return done;
                 break;
             case J_ITEM:
                 if (!last || array->len >= array->cap) return done;
@@ -378,11 +489,6 @@ static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots
                 }
                 break;
             }
-            case OP_MOD:
-                if (b <= 0) return done;
-                slots[op.dst] = a % b;
-                if (slots[op.dst] < 0) slots[op.dst] += b;
-                break;
             default: return done;
             }
             if (!pass) {
@@ -424,6 +530,7 @@ size_t j_portable(const JTrace *t, int64_t *slots, size_t limit)
     size_t fused;
     if (t->objects && translations(t, t, slots, limit, &fused)) return fused;
     if (counted(t, slots, limit, &fused)) return fused;
+    if (t->nops == 4 && filtered_sum(t, t, slots, limit, NULL, &fused)) return fused;
     return j_execute(t, NULL, slots, limit, NULL, NULL, NULL, NULL);
 }
 

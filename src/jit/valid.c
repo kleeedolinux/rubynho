@@ -57,8 +57,9 @@ bool j_valid(const JTrace *t)
                 if (!t->array || op->rhs != op->lhs) return false;
                 loaded = true;
             }
-            if (op->op == OP_MOD && (op->rhs < J_LOCALS || op->rhs >= J_TEMP ||
-                t->constants[op->rhs - J_LOCALS] <= 0)) return false;
+            /* Reject a known zero. Dynamic divisors are checked at use. */
+            if (op->op == OP_MOD && op->rhs >= J_LOCALS && op->rhs < J_TEMP &&
+                !t->constants[op->rhs - J_LOCALS]) return false;
             if (op->dst < J_TEMP || op->dst >= J_SLOTS || defined[op->dst])
                 return false;
             defined[op->dst] = true;

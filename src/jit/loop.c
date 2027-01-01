@@ -300,6 +300,15 @@ static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other, JInlin
         case OP_NEG: case OP_BNOT: {
             if (!sp || temp == J_SLOTS) return false;
             bool neg = ins.op == OP_NEG;
+            /* Keep a negative literal divisor invariant in the trace. */
+            unsigned input = stack[sp-1];
+            if (neg && input >= J_LOCALS && input < J_TEMP &&
+                t->constants[input - J_LOCALS] != INT64_MIN) {
+                int fixed = map_constant(t, -t->constants[input - J_LOCALS]);
+                if (fixed < 0) return false;
+                stack[sp-1] = (uint8_t)fixed;
+                break;
+            }
             int slot = map_constant(t, neg ? 0 : -1);
             if (slot < 0) return false;
             uint8_t op = neg ? OP_SUB : OP_XOR;
@@ -310,13 +319,12 @@ static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other, JInlin
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD:
         case OP_AND: case OP_OR: case OP_XOR:
             if (sp < 2 || temp == J_SLOTS) return false;
-            if (ins.op == OP_MOD) {
+            if (ins.op == OP_MOD && stack[sp-1] >= J_LOCALS && stack[sp-1] < J_TEMP) {
                 /* Ruby floor remainder for a positive power of two. */
                 unsigned rhs = stack[sp-1];
-                if (rhs < J_LOCALS || rhs >= J_TEMP) return false;
                 int64_t d = t->constants[rhs - J_LOCALS];
-                if (d <= 0) return false;
-                if (!(d & (d - 1))) {
+                if (!d) return false;
+                if (d > 0 && !(d & (d - 1))) {
                     int slot = map_constant(t, d - 1);
                     if (slot < 0) return false;
                     ins.op = OP_AND;
