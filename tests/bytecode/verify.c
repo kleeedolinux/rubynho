@@ -160,7 +160,43 @@ static void pattern_operands(rn_State *L) {
     rejected(L, f);
 }
 
+static void workspace(void) {
+    enum { COUNT = 4096 };
+    static Insn code[COUNT];
+    rn_State *L = rn_open();
+    assert(L);
+    Function fn = *compile(L, "nil");
+    fn.count = fn.capacity = COUNT;
+    fn.const_count = fn.const_capacity = fn.locals = 0;
+    fn.code = code;
+    for (size_t i = 0; i < COUNT; i += 2) {
+        code[i] = (Insn){.op=OP_NIL};
+        code[i + 1] = (Insn){.op=OP_POP};
+    }
+    code[COUNT - 1].op = OP_RETURN;
+    size_t base = rn_stats(L).memory_used;
+    L->config.memory_limit = base + COUNT * 8;
+    assert(rn_verify_bytecode(L, &fn) && rn_stats(L).memory_used == base);
+    code[1].op = OP_END_TRY;
+    rejected(L, &fn);
+    code[1].flags = 1;
+    rejected(L, &fn);
+    /* Reserve region metadata only when a handler exists. */
+    code[0] = (Insn){.op=OP_TRY, .a=4};
+    code[1] = (Insn){.op=OP_NIL};
+    code[2] = (Insn){.op=OP_END_TRY};
+    code[3] = (Insn){.op=OP_JUMP, .a=4};
+    code[4] = (Insn){.op=OP_POP};
+    code[5] = (Insn){.op=OP_JUMP, .a=6};
+    assert(!rn_verify_bytecode(L, &fn) && rn_status(L) == RN_MEMORY);
+    rn_clearerror(L);
+    L->config.memory_limit = base + COUNT * 20;
+    assert(rn_verify_bytecode(L, &fn) && rn_stats(L).memory_used == base);
+    rn_close(L);
+}
+
 int main(void) {
+    workspace();
     rn_State *L = rn_open();
     assert(L);
     instructions(L);

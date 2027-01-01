@@ -1,11 +1,16 @@
 #include "bytecode/format.h"
 #include "vm/vm.h"
 
-/* Index links are pc + 1, with zero meaning no link. No recursion over the
- * control flow graph. A work item records the height before its instruction. */
+/* Index links are pc + 1, with zero meaning no link. UINT32_MAX is
+ * reserved for an unseen instruction (count is strictly smaller).
+ * Stack heights and loop slots are both bounded by RN_STACK_MAX. */
 typedef struct {
-    uint32_t height, next, handler, ensure, loop, redirect;
+    uint32_t next;
+    uint16_t height, loop;
 } VerifyPoint;
+
+/* Only functions containing OP_TRY need a region map. */
+typedef struct { uint32_t handler, ensure, redirect; } VerifyRegion;
 
 typedef struct {
     uint32_t begin, end;
@@ -15,6 +20,7 @@ typedef struct VerifyScope {
     const struct VerifyScope *parent;
     const Function *fn;
     VerifyPoint *points;
+    VerifyRegion *regions;
     VerifyMark *marks;
     unsigned char *used;
     uint32_t work;
@@ -153,8 +159,8 @@ static bool verify_exits(VerifyScope *s, uint32_t start, uint32_t resume) {
             code[i+5].op != OP_TRUE || code[guard].op != OP_JUMP_FALSE ||
             code[guard].a != guard+2 || (exit != OP_RETURN && exit != OP_BREAK &&
             exit != OP_NEXT && exit != OP_JUMP)) return false;
-        s->points[i+2].redirect = guard+1;
-        s->points[guard].redirect = guard+2;
+        s->regions[i+2].redirect = guard+1;
+        s->regions[guard].redirect = guard+2;
     }
     return true;
 }
@@ -185,8 +191,8 @@ static bool verify_regions(rn_State *L, VerifyScope *s, unsigned level) {
         Insn op = fn->code[i];
         while (loop && i > s->marks[loop - 1].end)
             loop = s->points[s->marks[loop - 1].begin - 1].loop;
-        s->points[i] = (VerifyPoint){.height=UINT32_MAX, .handler=handler,
-                                     .ensure=ensure, .loop=loop};
+        s->points[i] = (VerifyPoint){.next=UINT32_MAX, .loop=(uint16_t)loop};
+        if (s->regions) s->regions[i] = (VerifyRegion){handler, ensure, 0};
         if (handler && i >= fn->code[handler - 1].a) return false;
         if (op.op == OP_MARK_STACK) {
             uint32_t end = s->marks[op.a].end;
@@ -200,10 +206,10 @@ static bool verify_regions(rn_State *L, VerifyScope *s, unsigned level) {
         } else if (op.op == OP_END_TRY) {
             if (op.flags) {
                 if (!ensure || !verify_exits(s, ensure - 1, i)) return false;
-                ensure = s->points[ensure - 1].ensure;
+                ensure = s->regions[ensure - 1].ensure;
             } else {
                 if (!handler) return false;
-                handler = s->points[handler - 1].handler;
+                handler = s->regions[handler - 1].handler;
                 --depth;
             }
         }
@@ -217,13 +223,13 @@ static bool verify_edge(VerifyScope *s, uint32_t from, uint32_t to,
                         uint32_t height, uint32_t handler) {
     if (to >= s->fn->count || height > RN_STACK_MAX) return false;
     VerifyPoint *p = &s->points[to];
-    if (p->handler != handler) return false;
+    if (s->regions && s->regions[to].handler != handler) return false;
     if (p->loop) {
         VerifyMark m = s->marks[p->loop - 1];
         if (from < m.begin - 1 || from > m.end) return false;
     }
-    if (p->height != UINT32_MAX) return p->height == height;
-    p->height = height;
+    if (p->next != UINT32_MAX) return p->height == height;
+    p->height = (uint16_t)height;
     p->next = s->work;
     s->work = to + 1;
     return true;
@@ -240,10 +246,17 @@ static bool verify_flow(VerifyScope *s) {
         VerifyPoint p = s->points[i];
         s->work = p.next;
         Insn op = fn->code[i];
-        uint32_t h = p.height, handler = p.handler, floor = 0;
-        if (handler) floor = s->points[handler - 1].height;
-        if (p.ensure && s->points[p.ensure - 1].height > floor)
-            floor = s->points[p.ensure - 1].height;
+        VerifyRegion region = s->regions ? s->regions[i] : (VerifyRegion){0};
+        uint32_t h = p.height, handler = region.handler, floor = 0;
+        if (handler) {
+            if (s->points[handler - 1].next == UINT32_MAX) return false;
+            floor = s->points[handler - 1].height;
+        }
+        if (region.ensure) {
+            VerifyPoint start = s->points[region.ensure - 1];
+            if (start.next == UINT32_MAX) return false;
+            if (start.height > floor) floor = start.height;
+        }
         uint32_t need = 0, give = 1;
         switch (op.op) {
         case OP_POP: case OP_JUMP_TRUE: case OP_JUMP_FALSE: need = 1; give = 0; break;
@@ -271,7 +284,7 @@ static bool verify_flow(VerifyScope *s) {
         case OP_END_TRY:
             if (op.flags) need = 1;
             else {
-                handler = s->points[handler - 1].handler;
+                handler = s->regions[handler - 1].handler;
                 give = 0;
             }
             break;
@@ -286,19 +299,20 @@ static bool verify_flow(VerifyScope *s) {
             uint32_t target_h = h;
             if (op.op == OP_JUMP && op.b) {
                 VerifyMark m = s->marks[op.b - 1];
+                if (s->points[m.begin - 1].next == UINT32_MAX) return false;
                 uint32_t base = s->points[m.begin - 1].height;
                 if (base > h || (op.flags == 2 && base == h)) return false;
                 target_h = base + (op.flags == 2);
             }
             uint32_t active = handler;
             uint32_t target = op.a;
-            if (op.op == OP_JUMP && s->points[target].redirect &&
+            if (op.op == OP_JUMP && s->regions && s->regions[target].redirect &&
                 fn->code[target].op != OP_JUMP_FALSE)
-                target = s->points[target].redirect;
+                target = s->regions[target].redirect;
             while (active && (target < active || target >= fn->code[active - 1].a))
-                active = s->points[active - 1].handler;
+                active = s->regions[active - 1].handler;
             if (!verify_edge(s, i, target, target_h, active)) return false;
-            if (op.op == OP_JUMP || p.redirect) continue;
+            if (op.op == OP_JUMP || region.redirect) continue;
         }
         if (!verify_edge(s, i, i + 1, h, handler)) return false;
     }
@@ -320,16 +334,25 @@ static bool verify_fn(rn_State *L, const Function *fn, const VerifyScope *parent
     if (!rn_charge(L, 3 * (uint64_t)fn->count + fn->const_count + fn->locals)) return false;
     for (size_t i = 0; i < fn->const_count; ++i)
         if (!verify_pool(L, fn->constants[i])) return false;
+    bool handlers = false;
+    for (size_t i = 0; i < fn->count; ++i) {
+        if (fn->code[i].op == OP_TRY) {
+            handlers = true;
+            break;
+        }
+    }
+    size_t stride = sizeof(VerifyPoint) + (handlers ? sizeof(VerifyRegion) : 0);
     size_t marks = fn->locals * sizeof(VerifyMark);
     if (fn->const_count > SIZE_MAX - marks ||
-        fn->count > (SIZE_MAX - marks - fn->const_count) / sizeof(VerifyPoint)) return false;
-    size_t bytes = fn->count * sizeof(VerifyPoint) + marks + fn->const_count;
+        fn->count > (SIZE_MAX - marks - fn->const_count) / stride) return false;
+    size_t bytes = fn->count * stride + marks + fn->const_count;
     VerifyPoint *points = rn_resize(L, NULL, 0, bytes);
     if (!points) return false;
-    VerifyMark *slots = (VerifyMark *)(points + fn->count);
+    VerifyRegion *regions = handlers ? (VerifyRegion *)(points + fn->count) : NULL;
+    VerifyMark *slots = (VerifyMark *)((unsigned char *)points + stride * fn->count);
     unsigned char *used = (unsigned char *)(slots + fn->locals);
     memset(slots, 0, marks + fn->const_count);
-    VerifyScope scope = {parent, fn, points, slots, used, 0};
+    VerifyScope scope = {parent, fn, points, regions, slots, used, 0};
     bool ok = verify_regions(L, &scope, level) && verify_flow(&scope);
     rn_resize(L, points, bytes, 0);
     return ok;
