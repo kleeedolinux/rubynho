@@ -332,8 +332,7 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                     key.as.str && key.as.str->frozen) {
                     const Class *klass = recv.as.instance->klass;
                     size_t at = pc - 1;
-                    const CallSite *pair = rn_site_pair(L, fn, at);
-                    const CallSite *site = rn_site_lookup(pair, fn, at, klass, key.as.str);
+                    const CallSite *site = rn_site_lookup(L, fn, at, klass, key.as.str);
                     if (site) {
                         ++L->stats.cache_hits;
                         Value method = site->entry.method;

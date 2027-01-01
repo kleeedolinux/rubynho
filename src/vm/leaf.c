@@ -70,8 +70,7 @@ void rn_site_fill(rn_State *L, const Function *fn, size_t pc,
 {
     const DispatchEntry *e = &L->dispatch[name->hash % (sizeof L->dispatch / sizeof *e)];
     if (pc > UINT32_MAX || e->klass != klass || e->name != name || !e->owner) return;
-    CallSite *pair = rn_site_pair(L, fn, pc);
-    if (rn_site_lookup(pair, fn, pc, klass, name)) return;
+    if (rn_site_lookup(L, fn, pc, klass, name)) return;
     CallSite site = {.fn = fn, .pc = (uint32_t)pc, .entry = *e};
     Value method = e->method;
     if (method.type == RN_FUNCTION && method.as.fn) {
@@ -80,6 +79,12 @@ void rn_site_fill(rn_State *L, const Function *fn, size_t pc,
         site.peak = site.plan == LEAF_UPDATES || site.plan == LEAF_BINARY ? 2 : 1;
     } else if ((method.type != RN_SYMBOL && method.type != RN_STRING) || !method.as.str) {
         return;
+    }
+    CallSite *pair = rn_site_pair(L, fn, pc);
+    CallSite *at = pair;
+    for (unsigned probe = 1; probe < RN_SITE_PROBES && at[1].fn; ++probe) {
+        at = rn_site_next(L, at);
+        if (!at[1].fn) pair = at;
     }
     pair[1] = pair[0];
     pair[0] = site;

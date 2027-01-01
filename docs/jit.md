@@ -72,17 +72,35 @@ division and remainders whose divisors are not powers of two.
 
 ### Object calls
 
-A straight-line loop can call one short, fixed-arity Ruby method on an
-invariant receiver local. Run `build/rubynho --stats bench/fields.rb`
-to see the counters. The portable compiler translates integer field reads
-and writes into temporary integer slots. An instance variable referenced
-multiple times uses the same slot, including after an assignment.
+A straight-line loop can call several short, fixed-arity Ruby methods
+and generated readers or writers. The portable compiler maps integer
+fields to temporary slots. Aliases for the same object see the latest
+assignment to a field, including writes through a different local.
+
+If the receiver changes, the compiler follows local assignments through
+a second iteration. It accepts a pair only when every object local
+returns to its original object. For example, the following loop can
+alternate between two classes with different implementations of `amount`.
+
+```ruby
+while i < limit
+  sum += a.amount
+  tmp = a
+  a = b
+  b = tmp
+  i += 1
+end
+```
+
+Each path has its own operations, writes and instruction cost. A batch
+ending after an odd number of iterations publishes the swapped bindings.
+Run `build/rubynho --stats bench/polymorphic.rb` to inspect the counters.
 
 Every batch rechecks the caller's inline cache, receiver class, absence
 of singleton methods, exact arity, field layout, types and call depth.
 It rebuilds the trace from the current method. The loop cache retains
-no field addresses. A second send, changing receiver, conditional body
-or incompatible method falls back to the interpreter. No guest pointer
+no field addresses. Longer rotations, conditional bodies and incompatible
+methods fall back to the interpreter. No guest pointer
 enters native code. The portable evaluator commits finished iterations
 and replays an incomplete iteration through the VM, including earlier
 side effects and any exception in that iteration.
@@ -90,9 +108,9 @@ side effects and any exception in that iteration.
 ### Limits and counters
 
 Each function tracks at most eight loops. A loop can contain up to
-128 bytecodes including the backedge and any inlined method. Traces
+128 bytecodes per path including the backedge and inlined methods. Traces
 have space for eight locals, eight constants and 16 temporary values.
-Integer fields and the receiver use part of the local slot allowance.
+Integer fields and object references use part of the local slot allowance.
 
 | Field from `rn_stats` | Cumulative count |
 | --- | --- |

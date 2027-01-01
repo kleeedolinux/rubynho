@@ -56,8 +56,11 @@ The inline caches work with either JIT setting.
 Each state has 16 weak entries organized into eight pairs. An instruction
 selects a pair using the bytecode offset and caller's code length. A hit
 requires the exact caller function, instruction offset, receiver class and
-immutable method symbol. Two distinct classes can share a pair. A third
-entry replaces the older insertion. Collisions can increase misses.
+immutable method symbol. When the first pair fills, the VM checks up
+to three more adjacent pairs, wrapping around the table. This keeps
+alternating receiver classes and nearby accessors from repeatedly
+evicting each other. If all eight candidates are occupied, a new entry
+replaces the older insertion in the first pair.
 
 On a miss, ordinary dispatch runs first. A successful send can install a
 bytecode method or generated accessor if the name cache still holds the matching

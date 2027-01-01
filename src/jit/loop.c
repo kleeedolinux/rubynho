@@ -5,6 +5,8 @@
 enum { J_HOT = 32, J_CACHE = 8, J_BATCH = 65536, J_LENGTH = 128 };
 
 _Static_assert(J_LENGTH <= UINT8_MAX, "path cost must fit in a byte");
+_Static_assert(J_LOCALS <= 8 && J_SLOTS + J_LOCALS <= UINT8_MAX,
+               "object masks and symbolic references must fit in a byte");
 
 typedef struct JLoop {
     size_t header, tail;
@@ -52,39 +54,62 @@ typedef struct {
     rn_State *L;
     Value *locals;
     Value *fields[J_LOCALS];
-    size_t nlocals, call_pc;
-    uint8_t args[J_LOCALS];
+    size_t nlocals, call_pc, extra, calls, methods;
+    uint8_t args[J_LOCALS], refs[J_LOCALS], receiver;
 } JInline;
 
-static const Function *inline_target(JInline *ctx, const Function *fn, size_t pc,
+/* Symbolic references begin past the last integer temporary. A local
+ * assignment changes the mapping without overwriting the live object. */
+static bool inline_local(JInline *ctx, JTrace *t, unsigned slot, bool load,
+                         uint8_t *stack, unsigned *sp)
+{
+    if (!(t->objects & (1u << slot))) {
+        t->objects |= (uint8_t)(1u << slot);
+        ctx->refs[slot] = (uint8_t)slot;
+    }
+    if (load) {
+        stack[(*sp)++] = (uint8_t)(J_SLOTS + ctx->refs[slot]);
+    } else {
+        if (!*sp || stack[*sp - 1] < J_SLOTS) return false;
+        unsigned src = stack[*sp - 1] - J_SLOTS;
+        if (src >= t->nlocals || !(t->objects & (1u << src))) return false;
+        ctx->refs[slot] = (uint8_t)src;
+    }
+    return true;
+}
+
+static const CallSite *inline_target(JInline *ctx, const Function *fn, size_t pc,
                                      JTrace *t, const uint8_t *stack, unsigned sp)
 {
     Insn send = fn->code[pc];
     rn_State *L = ctx->L;
-    if (t->receiver || t->array || t->branch || send.flags || send.b > J_LOCALS ||
+    if (t->array || t->branch || send.b > J_LOCALS ||
         sp + send.b + 2 > J_SLOTS || L->keyword_slot || L->depth >= L->config.call_limit ||
         L->stats.memory_used >= L->gc_threshold || ctx->nlocals > UINT32_MAX - J_LOCALS)
         return NULL;
     unsigned base = sp - send.b - 1;
-    uint8_t slot = stack[base];
-    if (slot >= t->nlocals || t->local[slot] >= ctx->nlocals) return NULL;
+    if (stack[base] < J_SLOTS) return NULL;
+    unsigned slot = stack[base] - J_SLOTS;
+    if (slot >= t->nlocals || !(t->objects & (1u << slot)) ||
+        t->local[slot] >= ctx->nlocals) return NULL;
     Value value = ctx->locals[t->local[slot]];
     if (value.type != RN_OBJECT || !value.as.instance || value.as.instance->singleton)
         return NULL;
     Value key = fn->constants[send.a];
     if (key.type != RN_SYMBOL || !key.as.str || !key.as.str->frozen) return NULL;
-    const CallSite *site = rn_site_lookup(rn_site_pair(L, fn, pc), fn, pc,
+    const CallSite *site = rn_site_lookup(L, fn, pc,
                                          value.as.instance->klass, key.as.str);
-    if (!site || !site->plan || site->arity != send.b) return NULL;
-    t->receiver = slot + 1;
+    if (!site) return NULL;
+    ctx->receiver = (uint8_t)slot;
     ctx->call_pc = pc;
+    ++ctx->calls;
     memcpy(ctx->args, stack + base + 1, send.b);
-    return site->entry.method.as.fn;
+    return site;
 }
 
 static int inline_field(JInline *ctx, JTrace *t, String *name)
 {
-    Value receiver = ctx->locals[t->local[t->receiver - 1]];
+    Value receiver = ctx->locals[t->local[ctx->receiver]];
     Value *field = rn_shape_slot(ctx->L, receiver, name);
     if (!field || field->type != RN_INTEGER) return -1;
     for (unsigned i = 0; i < t->nlocals; ++i)
@@ -92,6 +117,18 @@ static int inline_field(JInline *ctx, JTrace *t, String *name)
     int slot = map_local(t, (uint32_t)ctx->nlocals + t->nlocals);
     if (slot >= 0) ctx->fields[slot] = field;
     return slot;
+}
+
+static bool assign_slot(JTrace *t, unsigned slot, uint8_t value, uint8_t *temp)
+{
+    if (value >= J_SLOTS) return false;
+    if (value < J_TEMP) {
+        if (*temp == J_SLOTS) return false;
+        t->ops[t->nops++] = (JOp){OP_SET_LOCAL, *temp, value, 0};
+        value = (*temp)++;
+    }
+    t->output[slot] = value;
+    return true;
 }
 
 /* Symbolically execute one path through a lap. A stack value identifies a
@@ -145,20 +182,18 @@ static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other, JInlin
                     break;
                 }
                 slot = map_local(t, ins.a);
+                if (ctx && slot >= 0 && ins.a < ctx->nlocals &&
+                    ctx->locals[ins.a].type == RN_OBJECT) {
+                    if (!inline_local(ctx, t, (unsigned)slot, load, stack, &sp))
+                        return false;
+                    break;
+                }
             }
             if (slot < 0) return false;
             if (load) {
                 stack[sp++] = t->output[slot] ? t->output[slot] : (uint8_t)slot;
-            } else {
-                if (!sp) return false;
-                uint8_t value = stack[sp-1];
-                if (value < J_TEMP) {
-                    if (temp == J_SLOTS) return false;
-                    t->ops[t->nops++] = (JOp){OP_SET_LOCAL, temp, value, 0};
-                    value = temp++;
-                }
-                t->output[slot] = value;
-            }
+            } else if (!sp || !assign_slot(t, (unsigned)slot, stack[sp-1], &temp))
+                return false;
             break;
         }
         case OP_RETURN:
@@ -170,12 +205,31 @@ static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other, JInlin
         case OP_SEND: {
             if (fn != caller || sp <= ins.b || ins.a >= fn->const_count) return false;
             if (ctx) {
-                const Function *method = inline_target(ctx, fn, pc, t, stack, sp);
-                if (!method || loop->tail - loop->header + method->count >= J_LENGTH)
-                    return false;
+                const CallSite *site = inline_target(ctx, fn, pc, t, stack, sp);
+                if (!site) return false;
+                Value method = site->entry.method;
                 sp -= ins.b + 1;
-                fn = method;
-                end = method->count;
+                if (method.type == RN_SYMBOL || method.type == RN_STRING) {
+                    bool writer = method.type == RN_STRING;
+                    if (ins.b != (unsigned)writer || (!writer && ins.flags)) return false;
+                    int field = inline_field(ctx, t, method.as.str);
+                    if (field < 0) return false;
+                    if (writer) {
+                        if (!assign_slot(t, (unsigned)field, ctx->args[0], &temp))
+                            return false;
+                        stack[sp++] = ctx->args[0];
+                    } else {
+                        stack[sp++] = t->output[field] ? t->output[field] : (uint8_t)field;
+                    }
+                    break;
+                }
+                if (ins.flags || method.type != RN_FUNCTION || !site->plan ||
+                    site->arity != ins.b) return false;
+                fn = method.as.fn;
+                ++ctx->methods;
+                ctx->extra += fn->count;
+                if (loop->tail - loop->header + ctx->extra >= J_LENGTH) return false;
+                end = fn->count;
                 cursor = 0;
                 break;
             }
@@ -184,7 +238,7 @@ static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other, JInlin
             if ((!store && (ins.b != 1 || ins.flags)) || ins.a == UINT32_MAX ||
                 key.type != RN_SYMBOL || !key.as.str || !key.as.str->frozen ||
                 !rn_name_is(key.as.str, store ? "[]=" : "[]")) {
-                if (!t->branch && !t->array && !ins.flags) loop->try_inline = true;
+                if (!t->branch && !t->array) loop->try_inline = true;
                 return false;
             }
             unsigned base = sp - ins.b - 1;
@@ -354,48 +408,86 @@ static bool j_builtin_access(rn_State *L, const Function *fn, const JLoop *p, Va
     return true;
 }
 
-/* Rebind from the current site at every batch. A collection, a method
- * replacement, or a different receiver can never reuse old field pointers.
- * Only integer locals and fields are modified and no allocation can occur. */
+/* Compare object identity, including scratch locals that alias a receiver.
+ * After one or two iterations, all bindings must repeat exactly. */
+static bool same_bindings(const JInline *ctx, const JTrace *t)
+{
+    for (unsigned i = 0; i < t->nlocals; ++i) {
+        if (!(t->objects & (1u << i))) continue;
+        if (ctx->locals[t->local[i]].as.instance !=
+            ctx->locals[t->local[ctx->refs[i]]].as.instance) return false;
+    }
+    return true;
+}
+
+/* Rebind on entry to each batch. The two passes share integer slots for
+ * identical fields even when two different locals name the same object.
+ * No object or field address is retained by the loop cache. */
 static bool inline_batch(rn_State *L, const Function *fn, JLoop *loop,
                          Value *locals, size_t nlocals, size_t *next_pc)
 {
     JInline ctx = {.L = L, .locals = locals, .nlocals = nlocals};
-    JTrace trace = {0};
-    if (!lower(fn, loop, &trace, false, &ctx) || !trace.receiver) {
-        loop->try_inline = false;
-        return false;
+    JTrace trace = {0}, second = {0};
+    if (!lower(fn, loop, &trace, false, &ctx) || !ctx.calls) goto miss;
+    const size_t calls = ctx.calls, methods = ctx.methods;
+    const bool alternate = !same_bindings(&ctx, &trace);
+    Value odd[J_LOCALS];
+    if (alternate) {
+        for (unsigned i = 0; i < trace.nlocals; ++i)
+            if (trace.objects & (1u << i))
+                odd[i] = locals[trace.local[ctx.refs[i]]];
+        j_copy_inputs(&second, &trace);
+        second.objects = trace.objects;
+        ctx.extra = ctx.calls = ctx.methods = 0;
+        if (!lower(fn, loop, &second, false, &ctx) ||
+            trace.objects != second.objects || calls != ctx.calls ||
+            !same_bindings(&ctx, &second)) goto miss;
+        j_copy_inputs(&trace, &second);
     }
     int64_t slots[J_SLOTS] = {0};
     for (size_t i = 0; i < trace.nlocals; ++i) {
-        if (trace.receiver == i + 1) continue;
+        if (trace.objects & (1u << i)) continue;
         if (!ctx.fields[i]) {
-            if (trace.local[i] >= nlocals) return false;
+            if (trace.local[i] >= nlocals) goto miss;
             ctx.fields[i] = &locals[trace.local[i]];
         }
-        if (ctx.fields[i]->type != RN_INTEGER) {
-            loop->try_inline = false;
-            return false;
-        }
+        if (ctx.fields[i]->type != RN_INTEGER) goto miss;
         slots[i] = ctx.fields[i]->as.i;
     }
     for (size_t i = 0; i < trace.nconstants; ++i)
         slots[J_LOCALS + i] = trace.constants[i];
 
-    uint64_t allowed = L->remaining / trace.cost;
+    size_t cost = trace.cost > second.cost ? trace.cost : second.cost;
+    uint64_t allowed = L->remaining / cost;
     if (!allowed) return false;
     size_t limit = allowed < J_BATCH ? (size_t)allowed : J_BATCH;
-    ++L->stats.jit_compiles;
+    L->stats.jit_compiles += alternate ? 2 : 1;
     ++L->stats.jit_entries;
-    size_t done = j_portable(&trace, slots, limit);
+    size_t done = alternate ? j_alternate(&trace, &second, slots, limit)
+                            : j_portable(&trace, slots, limit);
     if (done < limit) ++L->stats.jit_exits;
-    if (!done || done > limit || !rn_charge(L, done * trace.cost)) return false;
-    for (size_t i = 0; i < trace.nlocals; ++i)
-        if (trace.output[i]) *ctx.fields[i] = rn_int(slots[i]);
-    L->stats.inlined_calls += done;
-    L->stats.cache_hits += done;
+    if (!done || done > limit) return false;
+    size_t pairs = alternate ? done / 2 : 0;
+    if (!rn_charge(L, (done - pairs) * trace.cost + pairs * second.cost))
+        return false;
+    for (size_t i = 0; i < trace.nlocals; ++i) {
+        if (trace.objects & (1u << i)) {
+            if (alternate && (done & 1)) {
+                Value *target = &locals[trace.local[i]];
+                rn_gc_preserve(L, *target);
+                *target = odd[i];
+            }
+        } else if (trace.output[i] || second.output[i]) {
+            *ctx.fields[i] = rn_int(slots[i]);
+        }
+    }
+    L->stats.inlined_calls += (done - pairs) * methods + pairs * ctx.methods;
+    L->stats.cache_hits += done * calls;
     *next_pc = loop->header;
     return true;
+miss:
+    loop->try_inline = false;
+    return false;
 }
 
 bool rn_jit_loop(rn_State *L, Function *fn, size_t header, size_t tail,

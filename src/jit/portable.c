@@ -141,13 +141,13 @@ static bool filtered_sum(const JTrace *a, const JTrace *b, int64_t *slots,
     return true;
 }
 
-/* Both paths execute the same prefix. On a false internal guard switch
- * suffixes without recomputing the condition or committing pending writes. */
+/* A branch switches suffixes on a false internal guard. For a pair of
+ * object traces, choose a whole path at the start of each iteration. */
 static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots,
                         size_t limit, size_t *spent, rn_State *L, Array *array)
 {
     for (size_t done = 0; done < limit; ++done) {
-        const JTrace *t = first;
+        const JTrace *t = other && first->objects && (done & 1) ? other : first;
         Value *write = NULL;
         int64_t pending = 0;
         for (unsigned i = 0; i < t->nops; ++i) {
@@ -231,6 +231,19 @@ size_t j_portable(const JTrace *t, int64_t *slots, size_t limit)
     size_t fused;
     if (counted(t, slots, limit, &fused)) return fused;
     return j_execute(t, NULL, slots, limit, NULL, NULL, NULL);
+}
+
+/* Both methods use the same input map but may have distinct operations,
+ * output maps and costs. Each iteration commits independently. */
+size_t j_alternate(const JTrace *a, const JTrace *b, int64_t *slots, size_t limit)
+{
+    if (!slots || !j_valid(a) || !j_valid(b) || !a->objects ||
+        a->objects != b->objects || !a->cost || !b->cost ||
+        a->nlocals != b->nlocals || a->nconstants != b->nconstants ||
+        memcmp(a->local, b->local, a->nlocals * sizeof *a->local) ||
+        memcmp(a->constants, b->constants, a->nconstants * sizeof *a->constants))
+        return 0;
+    return j_execute(a, b, slots, limit, NULL, NULL, NULL);
 }
 
 static bool j_fixed(const JTrace *t, unsigned slot)

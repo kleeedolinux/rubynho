@@ -2,29 +2,41 @@
 #define RN_OBJECT_CACHE_H
 #include "internal.h"
 
-/* Two ways retain both classes at an alternating call site. The index
- * only picks a pair. Full guards distinguish callers and instructions
- * even when functions share the same code size or the same symbol. */
+/* Probe adjacent pairs only on collisions. Entries disappear together
+ * on invalidation, so the first unfilled pair terminates a search. */
+enum { RN_SITE_PROBES = 4 };
+
 static inline CallSite *rn_site_pair(rn_State *L, const Function *fn, size_t pc)
 {
     enum { count = sizeof L->sites / sizeof *L->sites };
-    _Static_assert(count >= 2 && count % 2 == 0, "expected pairs of call sites");
+    _Static_assert(count >= 2 * RN_SITE_PROBES && count % 2 == 0, "expected pairs of call sites");
     size_t mix = pc ^ (pc >> 3) ^ fn->count;
     return &L->sites[2 * (mix % (count / 2))];
+}
+
+static inline CallSite *rn_site_next(rn_State *L, CallSite *pair)
+{
+    pair += 2;
+    return pair == L->sites + sizeof L->sites / sizeof *pair ? L->sites : pair;
 }
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((always_inline))
 #endif
-static inline const CallSite *rn_site_lookup(const CallSite *pair,
-                                                  const Function *fn, size_t pc,
-                                                  const Class *klass, const String *name)
+static inline const CallSite *rn_site_lookup(rn_State *L, const Function *fn,
+                                             size_t pc, const Class *klass,
+                                             const String *name)
 {
-    for (size_t i = 0; i < 2; ++i) {
-        const CallSite *site = &pair[i];
-        if (site->fn == fn && site->pc == pc &&
-            site->entry.klass == klass && site->entry.name == name)
-            return site;
+    CallSite *pair = rn_site_pair(L, fn, pc);
+    for (unsigned probe = 0; probe < RN_SITE_PROBES; ++probe) {
+        for (size_t i = 0; i < 2; ++i) {
+            const CallSite *site = &pair[i];
+            if (site->fn == fn && site->pc == pc &&
+                site->entry.klass == klass && site->entry.name == name)
+                return site;
+        }
+        if (!pair[1].fn) break;
+        pair = rn_site_next(L, pair);
     }
     return NULL;
 }

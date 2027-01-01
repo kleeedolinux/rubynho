@@ -16,7 +16,7 @@ typedef struct {
     uint8_t nlocals, nconstants, nops;
     uint8_t branch; /* one-based comparison selecting a second path, or zero */
     uint8_t array;  /* one-based array local slot, or zero */
-    uint8_t receiver; /* one-based object local, never used as an integer */
+    uint8_t objects; /* Bit i excludes local i from all integer operations. */
     uint8_t cost;   /* bytecodes executed per committed lap of this path */
     uint32_t local[J_LOCALS];
     int64_t constants[J_CONST];
@@ -35,6 +35,8 @@ typedef struct {
  * repeat until limit reached (0 means do nothing). Return committed count. */
 typedef size_t (*JEntry)(int64_t *slots, size_t limit);
 size_t j_portable(const JTrace *trace, int64_t *slots, size_t limit);
+size_t j_alternate(const JTrace *first, const JTrace *second,
+                   int64_t *slots, size_t limit);
 size_t j_paths(const JTrace *trace, const JTrace *other, int64_t *slots,
                size_t limit, size_t *spent);
 struct rn_State;

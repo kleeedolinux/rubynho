@@ -85,6 +85,16 @@ int main(void)
     run(L, 30, 18, 2);
     CHECK(rn_pop(L, 1));
 
+    /* A third class at the same bytecode offset must spill into the
+     * next pair without displacing either of the first two classes. */
+    CHECK(rn_loadstring(L,
+        "class Third; def amount; 3; end; end;"
+        "a=First.new; b=Second.new; c=Third.new; i=0; total=0;"
+        "while i<30; total+=a.amount; t=a; a=b; b=c; c=t; i+=1; end; total") == RN_OK);
+    rn_gc(L);
+    run(L, 60, 27, 3);
+    CHECK(rn_pop(L, 1));
+
     /* Neither native callbacks nor metered name lookups can be promoted. */
     CHECK(rn_loadstring(L, "site_counter()") == RN_OK);
     run(L, 1, 0, 1);
