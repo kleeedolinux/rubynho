@@ -42,10 +42,10 @@ compat: all
 	sh tests/compat/run.sh $(CLI) --strict
 bench: all
 	sh bench/run.sh $(CLI)
-.PHONY: bench-pauses
-bench-pauses: $(BUILD)/bench/pauses.o $(LIB)
-	$(CC) $(LDFLAGS) -o $(BUILD)/bench/pauses $^ $(LDLIBS)
-	$(BUILD)/bench/pauses
+.PHONY: bench-pauses bench-host bench-literals
+bench-pauses bench-host bench-literals: bench-%: $(BUILD)/bench/%.o $(LIB)
+	$(CC) $(LDFLAGS) -o $(BUILD)/bench/$* $^ $(LDLIBS)
+	$(BUILD)/bench/$*
 .PHONY: compat-bytecode
 compat-bytecode: all
 	RN_COMPAT_BYTECODE=1 sh tests/compat/run.sh $(CLI) --strict
@@ -77,4 +77,4 @@ clean:
 	$(RM) -r $(BUILD)/bench $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist $(BUILD)/tiny
 	$(RM) $(CLI) $(LIB) $(EMBED) $(BUILD)/sandbox $(BUILD)/frame $(BUILD)/userdata
 .SECONDARY:
--include $(BUILD)/bench/pauses.d $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(BUILD)/examples/sandbox.d $(BUILD)/examples/frame.d $(addsuffix .d,$(TESTS))
+-include $(wildcard $(BUILD)/bench/*.d) $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(BUILD)/examples/sandbox.d $(BUILD)/examples/frame.d $(addsuffix .d,$(TESTS))
