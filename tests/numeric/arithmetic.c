@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "numeric/small.h"
 #include <math.h>
 
 #ifdef NDEBUG
@@ -26,13 +27,22 @@ static void integers(rn_State *L) {
     const int64_t cases[][4] = {
         /* dividend, divisor, floor quotient, remainder with divisor's sign */
         {7, 3, 2, 1}, {-7, 3, -3, 2}, {7, -3, -3, -2}, {-7, -3, 2, -1},
-        {-6, 3, -2, 0}, {INT64_MIN, 1, INT64_MIN, 0}, {1, INT64_MIN, -1, INT64_MIN + 1}
+        {-6, 3, -2, 0}, {INT64_MIN, 1, INT64_MIN, 0}, {1, INT64_MIN, -1, INT64_MIN + 1},
+        {INT64_MIN, INT64_MAX, -2, INT64_MAX - 1}, {INT64_MIN, INT64_MIN, 1, 0},
+        {INT64_MAX, INT64_MIN, -1, -1}, {INT64_MIN, -3, INT64_MAX / 3, -2}
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
         Value a = rn_int(cases[i][0]), b = rn_int(cases[i][1]);
+        Value result;
+        assert(num_small(OP_DIV, a.as.i, b.as.i, &result) && result.as.i == cases[i][2]);
+        assert(num_small(OP_MOD, a.as.i, b.as.i, &result) && result.as.i == cases[i][3]);
         check(L, OP_DIV, a, b, rn_int(cases[i][2]));
         check(L, OP_MOD, a, b, rn_int(cases[i][3]));
     }
+    Value original = rn_int(INT64_MIN);
+    assert(!num_small(OP_DIV, original.as.i, -1, &original) && original.as.i == INT64_MIN);
+    assert(!num_small(OP_DIV, original.as.i, 0, &original) && original.as.i == INT64_MIN);
+    assert(!num_small(OP_MOD, original.as.i, 0, &original) && original.as.i == INT64_MIN);
     check(L, OP_MOD, rn_int(INT64_MIN), rn_int(-1), rn_int(0));
     check(L, OP_ADD, rn_int(INT64_MIN), rn_int(INT64_MAX), rn_int(-1));
     check(L, OP_POW, rn_int(-3), rn_int(5), rn_int(-243));

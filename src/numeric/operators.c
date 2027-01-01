@@ -53,22 +53,12 @@ static bool operators_compare(rn_State *L, Op op, Value a, Value b, Value *out)
     return true;
 }
 
-static bool int_div(rn_State *L, Op op, Value a, Value b, Value *out)
+static bool int_div_slow(rn_State *L, Op op, Value a, Value b, Value *out)
 {
     if (a.type == RN_BIGINT || b.type == RN_BIGINT) return num_big_div(L, op, a, b, out);
-    int64_t x = a.as.i, y = b.as.i;
-    if (!y) return rn_fail(L, RN_ZERO_DIVISION, "divided by 0");
-    if (x == INT64_MIN && y == -1) {
-        if (op == OP_DIV) return rn_unary(L, OP_NEG, a, out);
-        *out = rn_int(0);
-        return true;
-    }
-    /* C truncates toward zero. A nonzero remainder whose sign differs from
-     * the divisor must be shifted by one divisor for Ruby floor division. */
-    int64_t q = x / y, r = x % y;
-    if (r && (r < 0) != (y < 0)) { q--; r += y; }
-    *out = rn_int(op == OP_DIV ? q : r);
-    return true;
+    if (!b.as.i) return rn_fail(L, RN_ZERO_DIVISION, "divided by 0");
+    /* num_small handled every other case except INT64_MIN / -1. */
+    return rn_unary(L, OP_NEG, a, out);
 }
 
 static bool int_power(rn_State *L, Value a, Value b, Value *out)
@@ -132,7 +122,7 @@ bool rn_binary(rn_State *L, Op op, Value a, Value b, Value *out)
     if (op >= OP_AND) return num_bits(L, op, a, b, out);
     if (op >= OP_EQ) return operators_compare(L, op, a, b, out);
     if (a.type == RN_FLOAT || b.type == RN_FLOAT) return num_float_ops(L, op, a, b, out);
-    if (op == OP_DIV || op == OP_MOD) return int_div(L, op, a, b, out);
+    if (op == OP_DIV || op == OP_MOD) return int_div_slow(L, op, a, b, out);
     if (op == OP_POW) return int_power(L, a, b, out);
     return num_big_ops(L, op, a, b, out);
 }

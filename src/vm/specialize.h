@@ -25,8 +25,8 @@ RN_VM_INLINE bool integer_pair(const Function *fn, const Value *locals,
     else if (right->op == OP_GET_LOCAL && right->a < fn->locals)
         rhs = &locals[right->a];
     else return false;
-    /* num_small leaves the original left value intact if promotion,
-     * Ruby floor division, or a general operation is needed. */
+    /* num_small leaves the original left value intact on promotion,
+     * zero division or a general operation. */
     return rhs->type == RN_INTEGER &&
            num_small((Op)right[1].op, value->as.i, rhs->as.i, value);
 }

@@ -3,6 +3,24 @@
 
 #include "internal.h"
 
+/* C truncates toward zero. Ruby rounds the quotient down and gives a
+ * nonzero remainder the divisor's sign. Guard both / and % before either
+ * expression, including the one signed quotient that needs a big integer. */
+static inline bool num_divmod_small(Op op, int64_t x, int64_t y, int64_t *out)
+{
+    if (!y) return false;
+    if (x == INT64_MIN && y == -1) {
+        if (op == OP_DIV) return false;
+        *out = 0;
+        return true;
+    }
+    int64_t r = x % y;
+    bool adjust = r && (r < 0) != (y < 0);
+    if (op == OP_DIV) *out = x / y - adjust;
+    else *out = adjust ? r + y : r;
+    return true;
+}
+
 /* False means the VM needs a slow path. Preserve both original operands
  * on overflow so they can be promoted without any loss of precision. */
 static inline bool num_small(Op op, int64_t x, int64_t y, Value *out)
@@ -29,8 +47,7 @@ static inline bool num_small(Op op, int64_t x, int64_t y, Value *out)
         break;
 #endif
     case OP_DIV: case OP_MOD:
-        if (x < 0 || y <= 0) return false;
-        n = op == OP_DIV ? x / y : x % y;
+        if (!num_divmod_small(op, x, y, &n)) return false;
         break;
     case OP_CASE_EQ:
     case OP_EQ: *out = rn_bool(x == y); return true;
