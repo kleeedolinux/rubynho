@@ -49,6 +49,92 @@ output are identical. Each column reports the median elapsed milliseconds
 for one build, including process startup. This mode only compares the two
 Rubynho builds. To alternate between mruby and Rubynho use `PAIR_MRUBY`.
 
+## Rubynho 0.9.0 and mruby 3.4.0
+
+Apple Clang 21 compiled Rubynho 0.9.0 (`6553175`) and 0.8.0
+(`0e57e7e`) with `-O3` on macOS 26.6 arm64. Both used the default
+portable JIT. The upstream mruby 3.4.0 build used its default `rake`
+configuration. Each command checks the expected output on every trial.
+
+```sh
+PAIR_MRUBY=/path/to/mruby REPEATS=21 make bench
+BASELINE=/path/to/rubynho-0.8.0 REPEATS=21 make bench
+make bench-embedded
+```
+
+The first two pairs of columns give median elapsed **milliseconds** for
+21 alternating pairs of fresh processes after a warmup. Compare only
+within each pair, since process startup varied between runs. The last
+two columns show median **microseconds** of CPU time for [one protected
+call](#protected-call-timing) after compilation. Each version ran
+separately with one warmup and 21 timed calls in fresh states.
+
+| Script | mruby (ms) | 0.9 vs mruby (ms) | 0.8 (ms) | 0.9 vs 0.8 (ms) | 0.8 call (µs) | 0.9 call (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| startup | 8.05 | 6.51 | 12.24 | 11.36 | 2 | 1 |
+| integers | 144.43 | 8.08 | 10.01 | 10.21 | 9 | 10 |
+| branches | 119.40 | 4.17 | 6.26 | 6.38 | 14 | 14 |
+| recursion | 23.66 | 25.58 | 12.06 | 12.42 | 11,168 | 10,650 |
+| dispatch | 36.48 | 9.95 | 3.40 | 3.48 | 9 | 8 |
+| arrays | 36.91 | 5.99 | 5.21 | 5.01 | 3,115 | 2,426 |
+| gc | 15.36 | 9.69 | 7.95 | 7.70 | 5,333 | 4,532 |
+| strings | 17.65 | 16.92 | 16.04 | 17.11 | 13,661 | 9,453 |
+| polymorphic | 36.57 | 9.88 | 4.28 | 4.30 | 13 | 10 |
+| fields | 55.68 | 13.05 | 4.86 | 4.83 | 10 | 8 |
+| division | 97.69 | 5.11 | 22.86 | 9.22 | 12,537 | 10 |
+
+Rubynho finished sooner on ten of the eleven scripts in the mruby
+comparison. mruby finished recursion 1.92 ms sooner. In the C benchmark
+the [division loop](division.rb) took 10 µs instead of 12,537 µs because
+the JIT can now sum runs of consecutive quotients with a fixed divisor
+and split the computation at the branch. It charged 48,500,017 work
+units across 31 JIT entries in both versions. Arbitrary divisions,
+per-iteration side effects and non-unit strides do not qualify for that
+optimization. Differences of a few microseconds can be timer noise.
+A separate run matched the output and instruction totals in all three
+execution modes across both builds for all eleven scripts.
+
+### Sprite memory
+
+```sh
+make bench-pauses
+build/bench/pauses --heap
+build/bench/pauses --game
+```
+
+For each field count, the [heap test](pauses.c) holds one array of 16,384
+sprites in a fresh state, finishes a full collection, records total live
+bytes charged to the state and counts calls to `rn_gcstep(L, 32)` in
+the next cycle. The same driver was linked to each library.
+
+| Fields per sprite | 0.8 bytes | 0.9 bytes | 0.8 steps | 0.9 steps |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 1,228,054 | 1,228,054 | 1,062 | 1,062 |
+| 1 | 3,589,857 | 1,885,921 | 2,086 | 1,062 |
+| 2 | 3,589,924 | 2,279,204 | 2,086 | 1,062 |
+| 4 | 4,900,874 | 3,065,866 | 2,086 | 1,062 |
+| 8 | 7,522,774 | 4,639,190 | 2,086 | 1,062 |
+| 9 | 14,863,001 | 15,125,145 | 2,598 | 2,598 |
+
+The collector now visits up to eight short field names and values
+directly on their owner. A ninth field triggers promotion to a hash.
+The extra header then costs 16 bytes per object on this machine.
+
+In the [host reference workload](#releasing-game-objects) the median
+measured time per cycle fell from 767 to 518 µs. The median longest
+step, including any release, rose from 18 to 31 µs. Each run used 21
+cycles and excluded the initial root snapshot. These measurements
+include scheduling noise and give no upper bound on a frame.
+
+### Serialized script size
+
+`make bench-bytecode` compiles the same eleven scripts to both formats,
+executes each artifact and checks its output. From the repository root
+with relative source names, the complete files total 7,644 bytes for
+v1 and 2,042 for compact v2, including line information and checksums.
+For example, `fields.rb` dropped from 1,382 to 403 bytes. Loading either
+format constructs the same VM instructions.
+
 ## Rubynho 0.8.0 and mruby 3.4.0
 
 On macOS 26.6 arm64, Apple Clang 21 built both Rubynho 0.8.0

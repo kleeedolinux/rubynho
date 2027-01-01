@@ -4,7 +4,7 @@ Rubynho is an embeddable Ruby runtime written in C11. It has its own lexer,
 compiler, bytecode VM, garbage collector and loop JIT. The library builds
 without Ruby, mruby, Lua, LLVM or a package manager.
 
-**0.8.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
+**0.9.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
 library deliberately leaves host I/O and process control to the embedder.
 
 ## Run Ruby
@@ -27,11 +27,18 @@ usage, collection steps, cache hits and JIT entries on stderr.
 ### Distribute a precompiled script
 
 ```sh
-build/rubynho --compile build/demo.rnb -e 'puts 6 * 7'
+build/rubynho --compile-compact build/demo.rnb -e 'puts 6 * 7'
 build/rubynho -c --bytecode build/demo.rnb
 build/rubynho --bytecode build/demo.rnb
 # 42
 ```
+
+The compact v2 format preserves source locations. On the eleven scripts
+in `make bench-bytecode`, the combined file size fell from 7,644 bytes in
+v1 to 2,042 bytes in v2 (73.3% smaller). Use `--compile` to keep writing
+v1. Both formats use the same loader and verifier. An embedding host can
+write either version [directly into a C buffer](docs/bytecode.md#writing-to-a-fixed-buffer)
+using `rn_dumpbuffer`.
 
 Choose a new output path. The CLI refuses to overwrite existing files.
 **Load only bytecode produced by your own trusted toolchain.** The loader
@@ -41,25 +48,27 @@ who produced an image. See the [CLI guide](docs/cli-bytecode.md) and the
 
 ## Binary size
 
-The [minimal C host](examples/minimal.c) takes **331.0 KiB** with Ruby
+The [minimal C host](examples/minimal.c) takes **331.2 KiB** with Ruby
 source support. The [bytecode host](examples/precompiled.c) takes
-**264.9 KiB** including its precompiled script. Each links the compact
+**281.2 KiB** including its v1 script. Each links the compact
 static library, opens a state, runs `6 * 7`, checks the integer result and
 closes the state. Both run without the CLI or host I/O callbacks.
 
-These are complete file sizes in bytes for Rubynho 0.8.0 on macOS 26.6
+These are complete file sizes in bytes for Rubynho 0.9.0 on macOS 26.6
 arm64 with Apple Clang 21.0.0. Each row links the same object files twice.
 The second link discards unused code. Each pair of columns shows
 the separate effect of removing symbols with `strip`.
 
 | Minimal executable | Normal link | After `strip` | With `-dead_strip` | With `-dead_strip` and `strip` |
 | --- | ---: | ---: | ---: | ---: |
-| Ruby source | 358,408 | 339,856 | 355,824 | **338,984** |
-| Embedded bytecode | 375,576 | 356,488 | 284,368 | **271,240** |
+| Ruby source | 375,544 | 356,512 | 356,464 | **339,128** |
+| Embedded bytecode | 393,032 | 373,192 | 301,648 | **287,912** |
 
 With symbols removed in both builds, discarding unused code saved
-872 bytes for source and 85,248 bytes for bytecode. The source host
+17,384 bytes for source and 85,280 bytes for bytecode. The source host
 still needs the parser and compiler. The bytecode host omits both.
+The latter grew by 16,672 bytes over 0.8.0 on this platform. A smaller
+script image does not imply a smaller executable.
 
 The compact library uses `-Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256`
 and retains the portable JIT. Both hosts and their library use
@@ -71,8 +80,8 @@ bytecode host retained `rn_loadbytecode` and `rn_pcall` while dropping
 
 | CLI executable | Before strip | After strip |
 | --- | ---: | ---: |
-| Default features, `-Os` | 393,160 | 374,032 (365.3 KiB) |
-| Compact, `-Os` | 376,376 | 357,264 (348.9 KiB) |
+| Default features, `-Os` | 394,072 | 374,224 (365.5 KiB) |
+| Compact, `-Os` | 393,784 | 373,968 (365.2 KiB) |
 
 ```sh
 make -j4 size-minimal    # build, run and measure the two minimal hosts
@@ -81,14 +90,14 @@ make -j4 size-lto        # optional link-time optimization with -flto
 ```
 
 Adding `-flto` to the compact build with both stripping steps produced
-**316,952 bytes (309.5 KiB)** for source and **267,256 bytes (261.0 KiB)**
+**333,496 bytes (325.7 KiB)** for source and **267,288 bytes (261.0 KiB)**
 for bytecode. The compact CLI in 0.6.0 measured 340,304 bytes (332.3 KiB)
 after `strip` on the same machine.
 
-The [Ubuntu 26.04 CI build](https://github.com/kleeedolinux/rubynho/actions/runs/53180751779/job/164683711000)
+The [Ubuntu 26.04 CI build](https://github.com/kleeedolinux/rubynho/actions/runs/53182751504/job/164690001612)
 also ran both hosts with Clang. With `--gc-sections` and `strip`, the
-source host took 362,984 bytes (354.5 KiB) and the bytecode host took
-297,448 bytes (290.5 KiB).
+source host took 371,176 bytes (362.5 KiB) and the bytecode host took
+305,640 bytes (298.5 KiB).
 
 The commands write separate builds under `build/sizes/`. Results vary
 with the compiler, linker, platform alignment and the API calls used by
@@ -236,8 +245,10 @@ requirements and operations pass the [inlining checks](docs/inline-caches.md#sho
 The portable JIT can follow several sends per iteration, including calls
 that alternate between two objects. It rechecks receiver classes and
 field positions at the start of every [object loop batch](docs/jit.md#object-calls).
-For independent integer field updates and some periodic sums it can
-compute a batch directly, with overflow and work-budget checks.
+For independent integer field updates, periodic sums and eligible
+quotient and remainder loops it can compute a batch directly, with
+overflow and work-budget checks. The interpreter also specializes
+[float arithmetic and comparisons](docs/specialization.md#floating-point).
 Caches belong to each state. Saved code contains no machine pointers,
 warmed caches or executable pages.
 
@@ -278,7 +289,9 @@ puts id, middle.sum, extra[:team]
 # red
 ```
 
-Strings and symbols support [`succ` and `next`](tests/compat/cases/successor.rb).
+[String byte operations](tests/compat/cases/string_bytes.rb) include
+`byteindex`, `byterindex`, `bytesplice`, `append_as_bytes` and `sum`.
+Searches support literal strings. Strings and symbols support [`succ` and `next`](tests/compat/cases/successor.rb).
 [`String#upto` and string or symbol ranges](tests/compat/cases/upto.rb)
 advance on demand, so `"0098".upto("101").take(3)` returns
 `["0098", "0099", "0100"]`. Reverse traversal buffers a finite range
@@ -289,7 +302,7 @@ covers user definitions, accessors, aliases, mixins and singleton methods.
 Built-in C handlers are absent from method lists. Explicit visibility
 directives remain unsupported.
 
-The [compatibility suite](tests/compat/README.md) checks 176 selected scripts
+The [compatibility suite](tests/compat/README.md) checks 185 selected scripts
 against outputs verified with CRuby 4.0.10. This is a regression suite.
 It does not establish full Ruby 4 conformance. `RUBY_ENGINE` reports
 `rubynho`, `RUBY_ENGINE_VERSION` reports the runtime release, and
@@ -308,7 +321,9 @@ native extension loader or guest `require`.
 | `make test` | C tests, embedding examples, CLI and all selected Ruby cases |
 | `make sanitize` | Test suite with AddressSanitizer and UndefinedBehaviorSanitizer |
 | `make stress` | Sanitizers with frequent GC and executable mappings disabled |
-| `make compat-bytecode` | Compile, validate and execute all selected scripts in fresh states |
+| `make compat-bytecode` | Compile, validate and execute all selected scripts in both bytecode formats |
+| `make bench-bytecode` | Measure both image formats and verify each program's output |
+| `build/bench/pauses --heap` | After `make bench-pauses`, count live bytes and steps for sprites with zero through nine fields |
 | `make bench-pauses` | Measure the longest collector call and total collection time |
 | `build/bench/pauses --game` | After `make bench-pauses`, measure incremental steps while releasing sprite references |
 | `make bench-host` | Compare C method calls by name and by a reusable Symbol |
@@ -329,21 +344,24 @@ to supply a reference executable. Results depend strongly on the workload.
 
 ### Measured on macOS arm64
 
-In [21 paired trials per engine](bench/README.md#rubynho-080-and-mruby-340),
-Rubynho 0.8.0 had lower median elapsed times than mruby 3.4.0 on all
-eleven scripts. The sprite loop took **6.20 ms** with Rubynho and
-**40.67 ms** with mruby, including startup. In a separate comparison
-with Rubynho 0.7.0, recursion, division and array allocation took longer.
+In [21 paired trials per engine](bench/README.md#rubynho-090-and-mruby-340),
+Rubynho 0.9.0 had a lower median elapsed time than mruby 3.4.0 on
+ten of eleven scripts. The sprite loop took **13.05 ms** with Rubynho
+and **55.68 ms** with mruby, including startup. mruby ran recursion
+1.92 ms faster. In a separate comparison with 0.8.0, the division script
+fell from 22.86 to 9.22 ms while strings rose from 16.04 to 17.11 ms.
 
-The [C embedding benchmark](bench/README.md#protected-call-timing) times
-the call after compilation. Its sprite loop fell from 4,629 to 11 µs
-of CPU time. The portable JIT groups independent integer updates in
-this loop. Scripts with arbitrary callbacks cannot use that shortcut.
+The C host timed the division loop at **10 µs** of CPU time after
+compilation, down from 12,537 µs in 0.8.0. The JIT can sum consecutive
+integer quotients in groups for this specific loop. It still charges
+the same 48,500,017 work units.
 
-With [16,384 sprite references](bench/README.md#releasing-game-objects),
-the median longest combined release and incremental step per cycle
-fell from **351 to 24 µs**. This excludes the initial root snapshot.
-It gives no worst-case guarantee.
+For [16,384 sprites with one field](bench/README.md#sprite-memory),
+tracked live memory fell **47.5%** from 0.8.0. An incremental cycle
+took 1,062 steps of 32 units, down from 2,086. A ninth field promotes
+the object to a hash and costs 16 extra bytes per instance over 0.8.0.
+In a separate test with host references, total collector and release
+time fell, while the median longest step increased from 18 to 31 µs.
 
 A fresh state used 47,531 tracked bytes. The compact build completed the
 100,000-array workload under a 32 KiB VM limit, peaking at 28,838 tracked
