@@ -74,7 +74,7 @@ amalgamation:
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -I$(BUILD)/dist -DRN_NO_NATIVE_JIT $(BUILD)/dist/rubynho.c examples/embed.c $(LDFLAGS) $(LDLIBS) -o $(BUILD)/dist/embed
 	$(BUILD)/dist/embed
 clean:
-	$(RM) -r $(BUILD)/worker $(BUILD)/bench $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist $(BUILD)/tiny
+	$(RM) -r $(BUILD)/sizes $(BUILD)/worker $(BUILD)/bench $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist $(BUILD)/tiny
 	$(RM) $(CLI) $(LIB) $(EMBED) $(BUILD)/sandbox $(BUILD)/frame $(BUILD)/userdata
 .SECONDARY:
 -include $(wildcard $(BUILD)/bench/*.d) $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(BUILD)/examples/sandbox.d $(BUILD)/examples/frame.d $(addsuffix .d,$(TESTS))
@@ -91,3 +91,19 @@ test-worker: worker
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) tests/worker_policy.c $(LDFLAGS) -o $(BUILD)/worker/policy
 	$(BUILD)/worker/policy
 	python3 tests/worker.py $(BUILD)/worker/rubynho-worker
+
+# Measure complete executables separately from the archive. Never strip the
+# developer's regular binaries or mix their objects with a size build.
+STRIP ?= strip
+.PHONY: sizes
+sizes:
+	$(MAKE) BUILD=$(BUILD)/sizes/default CFLAGS="-Os" all $(BUILD)/sizes/default/embed
+	$(MAKE) BUILD=$(BUILD)/sizes/tiny CFLAGS="-Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256" all $(BUILD)/sizes/tiny/embed
+	@set -e; for dir in $(BUILD)/sizes/default $(BUILD)/sizes/tiny; do \
+		for name in rubynho embed; do \
+			$(STRIP) -o "$$dir/$$name.stripped" "$$dir/$$name"; \
+		done; \
+		test "$$("$$dir/rubynho.stripped" -e 'puts 6 * 7')" = 42; \
+		test "$$("$$dir/embed.stripped")" = 42; \
+		wc -c "$$dir/rubynho" "$$dir/rubynho.stripped" "$$dir/embed" "$$dir/embed.stripped" "$$dir/librubynho.a"; \
+	done
