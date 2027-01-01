@@ -84,3 +84,7 @@ p (:aa...:ad).first(2), (:aa..:ae).last(3)
 #=> ["ad", "ac", "ab", "aa"]
 #=> [:aa, :ab]
 #=> [:ac, :ad, :ae]
+
+# case extended symbol-range-operator
+p ("_".to_sym.."a".to_sym).to_a
+#=> [:_, :`, :a]

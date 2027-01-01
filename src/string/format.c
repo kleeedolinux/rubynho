@@ -20,7 +20,7 @@ static bool plain_symbol(const String *s, bool label) {
     if (!s->len) return false;
     if (!label && s->len <= 3) {
         static const char *const ops[] = {
-            "+", "-", "*", "/", "%", "**", "!", "~", "+@", "-@", "&", "^", "|",
+            "+", "-", "*", "/", "%", "**", "!", "~", "+@", "-@", "&", "^", "|", "`",
             "<", "<=", ">", ">=", "<<", ">>", "==", "===", "!=", "<=>", "=~", "!~", "[]", "[]="
         };
         for (size_t j = 0; j < sizeof ops / sizeof *ops; ++j)
