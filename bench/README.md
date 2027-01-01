@@ -30,6 +30,51 @@ To confirm native execution, replace `--jit` with `--native-jit` and check
 for a positive `jit_native_entries` count. The same explicit instruction
 budget applies to every Rubynho column.
 
+## Comparing Rubynho builds
+
+Use the optional `BASELINE` executable to compare two builds with the
+default JIT. For example, compare with the previous source snapshot from
+a separate build directory.
+
+```sh
+mkdir -p build/previous
+git archive b731d3b | tar -x -C build/previous
+make -C build/previous -j4
+BASELINE=build/previous/build/rubynho REPEATS=21 make bench
+```
+
+This mode runs both executables on each script once to warm up, then
+alternates the order for every pair of trials. The arguments and expected
+output are identical. Each column reports the median elapsed milliseconds
+for one build, including process startup. This mode only compares the two
+Rubynho builds. Use the default mode for an external mruby comparison.
+
+## Paired measurements for 0.2.0
+
+On macOS arm64 with Apple Clang 21 and `-O3`, the following medians
+include 21 timed trials per build with the default JIT. The baseline was
+`b731d3b` and the new runtime was `ef62b89`. Negative changes mean
+less time. Both builds produced identical checksums and instruction
+counts on these scripts in interpreter, default and native-enabled modes.
+
+| Script | 0.1.0 (ms) | 0.2.0 (ms) | Change |
+| --- | ---: | ---: | ---: |
+| startup | 14.48 | 12.04 | -16.9% |
+| integers | 12.93 | 13.41 | +3.7% |
+| branches | 53.26 | 16.49 | -69.0% |
+| recursion | 32.92 | 24.43 | -25.8% |
+| dispatch | 73.38 | 50.63 | -31.0% |
+| arrays | 146.57 | 19.41 | -86.8% |
+| gc | 39.96 | 30.54 | -23.6% |
+| strings | 75.38 | 52.13 | -30.8% |
+
+The array loop entered the portable JIT in 0.2.0. The conditional loop
+uses a fused integer reduction. The allocation workload still runs in the
+interpreter and exercises both array storage reuse and cached indexing.
+The integer loop was slightly slower in this run. Startup and system load
+varied across sessions, so compare columns within each table. The mruby
+measurements below came from a separate run with the earlier runtime.
+
 ## Sample measurements for 0.1.0
 
 These are local results on macOS arm64 with Apple Clang 21, Rubynho
@@ -53,7 +98,7 @@ Only `integers` entered native code. Both JIT configurations compiled
 Rubynho's JIT was faster than mruby on the two compiled loops. mruby was
 faster on the other five computational workloads.
 
-### Allocation workload
+## Allocation workload
 
 `gc.rb` creates 100,000 short-lived two-element arrays, reads one element
 from each and prints `5000050000`. Its time includes loop execution, array
@@ -66,7 +111,7 @@ build/rubynho --stats bench/gc.rb
 build/tiny/rubynho --memory 32768 --stats bench/gc.rb
 ```
 
-The default VM peaked at 95,499 tracked bytes with 167 collections.
-The compact VM under a 32 KiB limit peaked at 27,307 bytes with 971
+In 0.2.0 the default VM peaked at 95,515 tracked bytes with 167 collections.
+The compact VM under a 32 KiB limit peaked at 27,323 bytes with 971
 collections. Smaller limits trade memory for more frequent full collections.
 These numbers exclude host allocations and process overhead.
