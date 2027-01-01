@@ -4,7 +4,7 @@ Rubynho is an embeddable Ruby runtime written in C11. It has its own lexer,
 compiler, bytecode VM, garbage collector and loop JIT. The library builds
 without Ruby, mruby, Lua, LLVM or a package manager.
 
-**0.4.1 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
+**0.5.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
 library deliberately leaves host I/O and process control to the embedder.
 
 ## Run Ruby
@@ -44,6 +44,9 @@ who produced an image. See the [CLI guide](docs/cli-bytecode.md) and the
 Link `build/librubynho.a` and include [rubynho.h](include/rubynho.h).
 The API uses a per-state value stack. Positive indices start at 1.
 The top is -1. Protected calls report errors through return values.
+
+**Upgrading from 0.4.x?** Recompile hosts and the runtime together.
+The new `inlined_calls` field changes the size of `rn_Stats`.
 
 ```c
 #include "rubynho.h"
@@ -90,6 +93,21 @@ build/host
 
 ### Schedule collections in a game loop
 
+The [120-frame example](examples/frame.c) compiles a Ruby scene once and
+loads the resulting bytecode into a fresh state. Each frame has a budget of
+10,000 work units. Ruby moves a sprite, then passes its coordinates to a
+checked C callback. The host keeps the display in typed userdata and
+verifies that its finalizer runs exactly once.
+
+```sh
+make build/frame
+build/frame
+# frame 120, x=15360, y=30720
+```
+
+Set an automatic step size when creating a state. You can also request
+more collector work at the end of each frame.
+
 ```c
 rn_Config cfg = rn_default_config();
 cfg.gc_step = 32;
@@ -133,12 +151,16 @@ OS limits. See [sandbox guarantees and limitations](docs/sandbox.md).
 | Mode | Behavior |
 | --- | --- |
 | `--no-jit` | Checked bytecode interpreter |
-| `--jit` (default) | Compiles eligible hot integer loops and array accesses into specialized operations executed by portable C |
+| `--jit` (default) | Compiles eligible integer loops, array accesses and short method calls into operations executed by portable C |
 | `--native-jit` | Allows native AArch64 or x86-64 code on supported hosts, with portable and interpreter fallback |
 
 The interpreter uses [two-way inline caches](docs/inline-caches.md)
 for method calls, [shared shapes](docs/shapes.md) for instance variables
 and [checked specialization](docs/specialization.md) for common operations.
+A cached method can run without a new frame when its arguments, stack
+requirements and operations pass the [inlining checks](docs/inline-caches.md#short-methods).
+The portable JIT rechecks the receiver and field positions at the start
+of every [object loop batch](docs/jit.md#object-calls).
 Caches belong to each state. Saved code contains no machine pointers,
 warmed caches or executable pages.
 
@@ -149,7 +171,8 @@ Native code pages transition from writable to executable.
 Compile with `-DRN_NO_NATIVE_JIT` to omit executable mappings.
 
 The non-moving mark-and-sweep collector traces cycles without recursion.
-It can reuse storage for short-lived arrays within the state memory limit.
+Automatic full collections can reuse storage for short-lived arrays
+and short strings within the state memory limit.
 Methods with no captured locals use the VM stack. The default stack holds
 2,048 values. `make tiny` produces a size-optimized build in `build/tiny`
 with 256 slots and native code generation disabled.
@@ -176,14 +199,21 @@ puts id, middle.sum, extra[:team]
 # red
 ```
 
-The [compatibility suite](tests/compat/README.md) checks 140 selected scripts
+Strings and symbols support [`succ` and `next`](tests/compat/cases/successor.rb).
+The runtime bundles [Unicode 17 property data and its license](src/string/successor_data.h)
+for character carry. [Method reflection](tests/compat/cases/reflection.rb)
+covers user definitions, accessors, aliases, mixins and singleton methods.
+Built-in C handlers are absent from method lists. Explicit visibility
+directives remain unsupported.
+
+The [compatibility suite](tests/compat/README.md) checks 152 selected scripts
 against outputs verified with CRuby 4.0.10. This is a regression suite.
 It does not establish full Ruby 4 conformance. `RUBY_ENGINE` reports
 `rubynho`, `RUBY_ENGINE_VERSION` reports the runtime release, and
 `RUBY_VERSION` describes the language target.
 
 Known gaps include regular expressions, complete Unicode handling, quoted
-pattern labels and reflection. Some argument forwarding, exception,
+pattern labels and full reflection. Some argument forwarding, exception,
 pattern deconstruction and Enumerator behavior also differs. The standard
 library, gems and the CRuby extension ABI are unavailable. There is no
 native extension loader or guest `require`.
@@ -210,19 +240,16 @@ to supply a reference executable. Results depend strongly on the workload.
 
 ### Measured on macOS arm64
 
-In [21 paired trials per engine](bench/README.md#rubynho-041-and-mruby-340),
-Rubynho 0.4.1 finished startup and four compiled loops sooner than mruby
-3.4.0. Median elapsed time for the array loop was **6.43 ms** with Rubynho
-and **37.25 ms** with mruby. Signed division took **46.54 ms** and
-**145.78 ms** respectively. mruby finished the other six workloads sooner,
-including method dispatch, string processing and array allocation.
-These timings include process startup and vary with system load.
+Across [21 paired trials per engine](bench/README.md#rubynho-050-and-mruby-340),
+Rubynho 0.5.0 finished six of eleven workloads sooner than mruby 3.4.0.
+The method call loop took **15.51 ms** with Rubynho and **46.69 ms** with
+mruby. The eight-field sprite took **27.00 ms** and **80.40 ms** respectively.
+mruby finished startup, recursion, allocation, strings and alternating
+receiver calls sooner. The medians include process startup and vary with
+system load.
 
-A fresh state used 47,419 tracked bytes. The compact build completed the
-100,000-array workload under a 32 KiB VM limit, peaking at 28,726 tracked
+A fresh state used 47,459 tracked bytes. The compact build completed the
+100,000-array workload under a 32 KiB VM limit, peaking at 28,766 tracked
 bytes. The counts exclude host and OS overhead. Use
 [`make bench-pauses`](bench/README.md#scheduling-and-pauses) to measure the
 longest collector call and total collection time on the target machine.
-
-The [0.4.0 measurements](bench/README.md#paired-measurements-for-040)
-also track array loops and eight-field sprite updates against 0.3.0.
