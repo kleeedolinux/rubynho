@@ -8,7 +8,16 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/rubynho-bench.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 ${CC:-cc} -O2 -std=c11 "$here/time.c" -o "$tmp/time"
 
-if [ -n "${BASELINE:-}" ]; then
+if [ -n "${PAIR_MRUBY:-}" ]; then
+    if [ -n "${BASELINE:-}" ]; then
+        echo 'Choose either PAIR_MRUBY or BASELINE.' >&2
+        exit 1
+    fi
+    "$PAIR_MRUBY" --version
+    "$exe" --version
+    printf 'Default modes, median wall time in ms, %s alternating trials per engine\n' "$repeats"
+    printf '%-14s%12s%12s\n' 'workload' 'mruby' 'Rubynho'
+elif [ -n "${BASELINE:-}" ]; then
     printf 'Baseline %s, current %s\n' "$BASELINE" "$exe"
     printf 'Default JIT, median wall time in ms, %s alternating trials per build\n' "$repeats"
     printf '%-14s%12s%12s\n' 'workload' 'baseline' 'current'
@@ -53,6 +62,10 @@ benchmark() {
     expected=$2
     script="$here/$1.rb"
     printf '%-14s' "$1"
+    if [ -n "${PAIR_MRUBY:-}" ]; then
+        "$tmp/time" --pair "$repeats" "$expected" "$PAIR_MRUBY" "$exe" "$script"
+        return
+    fi
     if [ -n "${BASELINE:-}" ]; then
         "$tmp/time" --pair "$repeats" "$expected" "$BASELINE" "$exe" --steps 100000000 --jit "$script"
         return
@@ -77,6 +90,6 @@ benchmark strings 588890
 benchmark polymorphic 375000
 benchmark fields 1250000
 benchmark division 35713785715
-if [ -z "${BASELINE:-}" ]; then
+if [ -z "${BASELINE:-}" ] && [ -z "${PAIR_MRUBY:-}" ]; then
     printf '%s\n' '* Requested JIT backend was not entered during an untimed check.'
 fi

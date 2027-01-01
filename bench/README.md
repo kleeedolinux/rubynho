@@ -47,7 +47,48 @@ This mode runs both executables on each script once to warm up, then
 alternates the order for every pair of trials. The arguments and expected
 output are identical. Each column reports the median elapsed milliseconds
 for one build, including process startup. This mode only compares the two
-Rubynho builds. Use the default mode for an external mruby comparison.
+Rubynho builds. To alternate between mruby and Rubynho use `PAIR_MRUBY`.
+
+## Rubynho 0.4.1 and mruby 3.4.0
+
+The following command runs each interpreter with only a script path.
+It alternates the order of the engines after one warmup per engine and
+checks stdout and exit status on every execution.
+
+```sh
+PAIR_MRUBY=/path/to/mruby REPEATS=21 make bench
+```
+
+On macOS arm64 with Apple Clang 21, we built upstream mruby 3.4.0
+(`a309524`) with the default `rake` configuration and Rubynho with
+`make` (`-O3`, portable JIT). The medians include startup and teardown.
+Each row compares paired trials. System load varied across rows, so use
+these measurements to compare engines within a row.
+
+| Script | mruby (ms) | Rubynho (ms) |
+| --- | ---: | ---: |
+| startup | 11.79 | 8.49 |
+| integers | 127.52 | 10.81 |
+| branches | 154.05 | 11.54 |
+| recursion | 14.96 | 17.79 |
+| dispatch | 20.02 | 31.97 |
+| arrays | 37.25 | 6.43 |
+| gc | 11.21 | 17.38 |
+| strings | 17.21 | 32.94 |
+| polymorphic | 23.04 | 38.44 |
+| fields | 35.08 | 50.27 |
+| division | 145.78 | 46.54 |
+
+Rubynho had lower elapsed times for startup and four loops compiled
+by the portable JIT. mruby finished the remaining six workloads sooner.
+The GC script measures a full allocation workload, including array access
+and arithmetic. See [the pause benchmark](#scheduling-and-pauses) for
+individual collector calls.
+
+In a separate 21-pair comparison of Rubynho builds, the division loop
+took 348.88 ms on 0.4.0 and 67.29 ms on 0.4.1. Both returned
+`35713785715` and charged 48,500,017 instructions. The new run entered
+the portable JIT 31 times. See [checked division](../docs/jit.md).
 
 ## Paired measurements for 0.4.0
 
