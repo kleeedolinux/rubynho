@@ -49,6 +49,100 @@ output are identical. Each column reports the median elapsed milliseconds
 for one build, including process startup. This mode only compares the two
 Rubynho builds. To alternate between mruby and Rubynho use `PAIR_MRUBY`.
 
+## Rubynho 0.8.0 and mruby 3.4.0
+
+On macOS 26.6 arm64, Apple Clang 21 built both Rubynho 0.8.0
+(`3b4ef20`) and 0.7.0 (`886e3c9`) with `-O3`. Both used the default
+portable JIT. Upstream mruby 3.4.0 used its default `rake` configuration.
+Each run used one warmup and 21 alternating pairs of fresh processes.
+The table gives median elapsed milliseconds including startup. Compare
+within each pair of columns. Startup times varied between the two runs.
+
+```sh
+PAIR_MRUBY=/path/to/mruby REPEATS=21 make bench
+BASELINE=/path/to/rubynho-0.7.0 REPEATS=21 make bench
+```
+
+| Script | mruby | 0.8.0 vs mruby | 0.7.0 | 0.8.0 vs 0.7.0 |
+| --- | ---: | ---: | ---: | ---: |
+| startup | 7.95 | 7.08 | 14.23 | 10.95 |
+| integers | 150.49 | 8.23 | 8.70 | 5.62 |
+| branches | 200.30 | 7.25 | 15.34 | 5.25 |
+| recursion | 17.25 | 16.36 | 15.94 | 16.77 |
+| dispatch | 41.69 | 10.24 | 12.19 | 7.14 |
+| arrays | 53.68 | 9.34 | 13.88 | 13.42 |
+| gc | 18.07 | 12.15 | 10.72 | 10.80 |
+| strings | 28.56 | 24.49 | 20.41 | 19.81 |
+| polymorphic | 30.69 | 5.98 | 13.01 | 6.93 |
+| fields | 40.67 | 6.20 | 13.22 | 6.48 |
+| division | 191.77 | 23.25 | 17.89 | 19.22 |
+
+The new version had a lower median on every script in the mruby run.
+Against 0.7.0 it took longer on recursion, division and the allocation
+loop. A separate run checked identical output and work totals on all 11
+scripts across both Rubynho builds and all three execution settings.
+
+### Protected call timing
+
+`make bench-embedded` links a [small C host](embedded.c) to the static
+library. Each trial opens a fresh state and compiles the script before
+starting the timer. The timer covers one `rn_pcall`, including any loop
+compilation, collection and writes to an in-memory output buffer. The
+host checks the expected output, stack height, work count and JIT entries
+on every measured trial. Here the same driver ran against each version
+separately, first 0.7.0 and then 0.8.0. Each cell reports the median of
+21 CPU times in microseconds after one warmup. The work and JIT counts
+matched between versions.
+
+| Script | 0.7.0 (µs) | 0.8.0 (µs) | Work units | JIT entries |
+| --- | ---: | ---: | ---: | ---: |
+| startup | 1 | 1 | 5 | 0 |
+| integers | 2,666 | 10 | 45,000,017 | 46 |
+| branches | 9,779 | 16 | 44,800,017 | 33 |
+| recursion | 10,318 | 10,827 | 1,725,569 | 0 |
+| dispatch | 3,841 | 8 | 4,750,037 | 4 |
+| arrays | 2,986 | 2,986 | 10,796,954 | 7 |
+| gc | 5,079 | 5,015 | 2,400,017 | 163 |
+| strings | 13,641 | 13,900 | 3,735,580 | 0 |
+| polymorphic | 4,505 | 11 | 6,750,047 | 4 |
+| fields | 4,629 | 11 | 5,750,060 | 4 |
+| division | 11,477 | 12,345 | 48,500,017 | 31 |
+
+The large changes come from [batching arithmetic](../docs/jit.md).
+For example, `fields.rb` moves one sprite by fixed integer offsets
+250,000 times. The JIT checks the offsets and applies the displacement
+in four groups. It still charges 5,750,060 units. The 11 µs measurement
+does not predict the cost of 250,000 distinct sprites or arbitrary
+method calls. Clock resolution matters for the shortest measurements.
+Recursion, strings and division consumed more CPU time in this run.
+
+### Releasing game objects
+
+```sh
+make bench-pauses
+build/bench/pauses --game
+```
+
+The [same driver](pauses.c) ran against both libraries for 21 cycles
+each. The host holds 16,384 Ruby sprites and releases one handle before
+each of the first 128 steps. Each step has a budget of 32 units. The
+timings exclude setup, the initial root snapshot and final checks.
+
+| Median per cycle, µs | 0.7.0 | 0.8.0 |
+| --- | ---: | ---: |
+| Longest step including any release | 351 | 24 |
+| Time in all 128 releases | 9,252 | 45 |
+| Total time in releases and steps | 10,029 | 891 |
+
+The [registry](../docs/gc.md#persistent-references-in-games) now fills a
+vacated position with its last entry. During marking the collector keeps
+both affected references alive. These timings depend on the allocator
+and OS scheduling. They give no fixed upper bound on frame time.
+
+In the separate `build/bench/literals --incremental` test, one million
+arrays of varying widths required 29,839 new cells in both versions.
+Tracked peak memory was 99,459 bytes in 0.7.0 and 99,467 bytes in 0.8.0.
+
 ## Rubynho 0.7.0 and mruby 3.4.0
 
 On macOS 26.6 arm64, Apple Clang 21 compiled Rubynho 0.7.0

@@ -4,7 +4,7 @@ Rubynho is an embeddable Ruby runtime written in C11. It has its own lexer,
 compiler, bytecode VM, garbage collector and loop JIT. The library builds
 without Ruby, mruby, Lua, LLVM or a package manager.
 
-**0.7.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
+**0.8.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
 library deliberately leaves host I/O and process control to the embedder.
 
 ## Run Ruby
@@ -41,21 +41,25 @@ who produced an image. See the [CLI guide](docs/cli-bytecode.md) and the
 
 ## Binary size
 
-The [minimal C host](examples/minimal.c) takes **314.7 KiB** with Ruby
+The [minimal C host](examples/minimal.c) takes **331.0 KiB** with Ruby
 source support. The [bytecode host](examples/precompiled.c) takes
-**264.7 KiB** including its precompiled script. Each links the compact
+**264.9 KiB** including its precompiled script. Each links the compact
 static library, opens a state, runs `6 * 7`, checks the integer result and
 closes the state. Both run without the CLI or host I/O callbacks.
 
-These are complete file sizes in bytes for Rubynho 0.7.0 on macOS 26.6
+These are complete file sizes in bytes for Rubynho 0.8.0 on macOS 26.6
 arm64 with Apple Clang 21.0.0. Each row links the same object files twice.
 The second link discards unused code. Each pair of columns shows
 the separate effect of removing symbols with `strip`.
 
 | Minimal executable | Normal link | After `strip` | With `-dead_strip` | With `-dead_strip` and `strip` |
 | --- | ---: | ---: | ---: | ---: |
-| Ruby source | 357,240 | 339,552 | 338,496 | **322,280** |
-| Embedded bytecode | 357,912 | 339,688 | 283,600 | **271,064** |
+| Ruby source | 358,408 | 339,856 | 355,824 | **338,984** |
+| Embedded bytecode | 375,576 | 356,488 | 284,368 | **271,240** |
+
+With symbols removed in both builds, discarding unused code saved
+872 bytes for source and 85,248 bytes for bytecode. The source host
+still needs the parser and compiler. The bytecode host omits both.
 
 The compact library uses `-Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256`
 and retains the portable JIT. Both hosts and their library use
@@ -67,8 +71,8 @@ bytecode host retained `rn_loadbytecode` and `rn_pcall` while dropping
 
 | CLI executable | Before strip | After strip |
 | --- | ---: | ---: |
-| Default features, `-Os` | 375,464 | 357,232 (348.9 KiB) |
-| Compact, `-Os` | 375,192 | 356,976 (348.6 KiB) |
+| Default features, `-Os` | 393,160 | 374,032 (365.3 KiB) |
+| Compact, `-Os` | 376,376 | 357,264 (348.9 KiB) |
 
 ```sh
 make -j4 size-minimal    # build, run and measure the two minimal hosts
@@ -77,14 +81,14 @@ make -j4 size-lto        # optional link-time optimization with -flto
 ```
 
 Adding `-flto` to the compact build with both stripping steps produced
-**316,920 bytes (309.5 KiB)** for source and **250,712 bytes (244.8 KiB)**
+**316,952 bytes (309.5 KiB)** for source and **267,256 bytes (261.0 KiB)**
 for bytecode. The compact CLI in 0.6.0 measured 340,304 bytes (332.3 KiB)
 after `strip` on the same machine.
 
-The [Ubuntu 26.04 CI build](https://github.com/kleeedolinux/rubynho/actions/runs/53178244875/job/164675761322)
+The [Ubuntu 26.04 CI build](https://github.com/kleeedolinux/rubynho/actions/runs/53180751779/job/164683711000)
 also ran both hosts with Clang. With `--gc-sections` and `strip`, the
-source host took 354,792 bytes (346.5 KiB) and the bytecode host took
-285,160 bytes (278.5 KiB).
+source host took 362,984 bytes (354.5 KiB) and the bytecode host took
+297,448 bytes (290.5 KiB).
 
 The commands write separate builds under `build/sizes/`. Results vary
 with the compiler, linker, platform alignment and the API calls used by
@@ -141,8 +145,12 @@ build/host
 - [Set limits and reuse compiled code](examples/sandbox.c) with `rn_loadstring` and `rn_pcall`.
 - [Pass Ruby keywords](docs/api.md#passing-ruby-keywords) with `rn_pcallkw` and `rn_callmethodkw`.
 - [Give Ruby an opaque native object](docs/userdata.md) with `rn_newuserdata`.
-  Its optional finalizer runs once at collection or shutdown.
-  Run `make userdata` for the [C++17 example](examples/userdata.cpp).
+  Bind methods to its exact type with `rn_setusermethod`. Check the type
+  and byte count in one call with `rn_checkpayload`. Run `make userdata`
+  for the [C++17 counter](examples/userdata.cpp) with a destructor.
+- [Attach Ruby values to a native object](docs/userdata.md#attaching-ruby-values-to-native-objects)
+  with `rn_newuserdatauv`. The collector follows these slots and can
+  reclaim cycles. It never scans the raw C payload.
 - [Read the API guide](docs/api.md) for callback frames, conversions,
   containers, globals, persistent references and errors.
 
@@ -150,8 +158,9 @@ build/host
 
 The [120-frame example](examples/frame.c) compiles a Ruby scene once and
 loads the resulting bytecode into a fresh state. Each frame has a budget of
-10,000 work units. Ruby moves a sprite, then passes its coordinates to a
-checked C callback. The host keeps the display in typed userdata and
+10,000 work units. Ruby moves a sprite, then calls
+`display.present(sprite.x, sprite.y)`. The host registers `present` only
+for the display type, checks the payload and coordinates, and
 verifies that its finalizer runs exactly once. It pushes `:frame` once
 and reuses that stack slot for all 120 calls.
 
@@ -227,6 +236,8 @@ requirements and operations pass the [inlining checks](docs/inline-caches.md#sho
 The portable JIT can follow several sends per iteration, including calls
 that alternate between two objects. It rechecks receiver classes and
 field positions at the start of every [object loop batch](docs/jit.md#object-calls).
+For independent integer field updates and some periodic sums it can
+compute a batch directly, with overflow and work-budget checks.
 Caches belong to each state. Saved code contains no machine pointers,
 warmed caches or executable pages.
 
@@ -251,7 +262,8 @@ ranges, hashes, mutable strings, arbitrary-precision integer promotion and
 selected Enumerable methods. The compiler distinguishes `f({x: 1})` from
 `f(x: 1)` through ordinary calls, splats, forwarding, blocks and `super`.
 Ruby 4 examples include leading logical operators, `rfind`, string strip
-selectors, `Math.log1p` and `Math.expm1`.
+selectors, `Math.log1p`, `Math.expm1` and
+[`Array#fetch_values`](tests/compat/cases/collection_updates.rb).
 
 [Pattern matching](docs/patterns.md) supports nested arrays and hashes,
 middle splats, find patterns, quoted hash labels, pins, guards and objects
@@ -277,7 +289,7 @@ covers user definitions, accessors, aliases, mixins and singleton methods.
 Built-in C handlers are absent from method lists. Explicit visibility
 directives remain unsupported.
 
-The [compatibility suite](tests/compat/README.md) checks 165 selected scripts
+The [compatibility suite](tests/compat/README.md) checks 176 selected scripts
 against outputs verified with CRuby 4.0.10. This is a regression suite.
 It does not establish full Ruby 4 conformance. `RUBY_ENGINE` reports
 `rubynho`, `RUBY_ENGINE_VERSION` reports the runtime release, and
@@ -298,7 +310,9 @@ native extension loader or guest `require`.
 | `make stress` | Sanitizers with frequent GC and executable mappings disabled |
 | `make compat-bytecode` | Compile, validate and execute all selected scripts in fresh states |
 | `make bench-pauses` | Measure the longest collector call and total collection time |
+| `build/bench/pauses --game` | After `make bench-pauses`, measure incremental steps while releasing sprite references |
 | `make bench-host` | Compare C method calls by name and by a reusable Symbol |
+| `make bench-embedded` | Time `rn_pcall` on the same 11 scripts after compilation |
 | `make bench-literals` | Measure small array allocations at fixed and varying capacities |
 | `make test-worker` | Process limits, blocked input and output deadlines, Linux system call filter |
 | `make watchdog` | POSIX thread cancellation and VM recovery |
@@ -315,25 +329,24 @@ to supply a reference executable. Results depend strongly on the workload.
 
 ### Measured on macOS arm64
 
-In [21 paired trials per engine](bench/README.md#rubynho-070-and-mruby-340),
-Rubynho 0.7.0 had lower median times than mruby 3.4.0 on ten of eleven
-workloads. The array allocation loop took **19.38 ms** with Rubynho and
-**22.69 ms** with mruby. Strings took **28.88 ms** and **27.84 ms**
-respectively. The medians include startup. In a separate comparison
-with 0.6.0, the new version improved array allocation and strings,
-while the branch, recursion and field workloads took longer.
+In [21 paired trials per engine](bench/README.md#rubynho-080-and-mruby-340),
+Rubynho 0.8.0 had lower median elapsed times than mruby 3.4.0 on all
+eleven scripts. The sprite loop took **6.20 ms** with Rubynho and
+**40.67 ms** with mruby, including startup. In a separate comparison
+with Rubynho 0.7.0, recursion, division and array allocation took longer.
 
-In the [incremental GC test](bench/README.md#incremental-allocation-measurements),
-one million arrays of varying sizes required 29,839 new cells in 0.7.0,
-down from one million in 0.6.0. Tracked memory peaked at 99,459 bytes.
+The [C embedding benchmark](bench/README.md#protected-call-timing) times
+the call after compilation. Its sprite loop fell from 4,629 to 11 µs
+of CPU time. The portable JIT groups independent integer updates in
+this loop. Scripts with arbitrary callbacks cannot use that shortcut.
 
-In the separate [0.6.0 C host benchmark](bench/README.md#host-calls-and-short-lived-arrays),
-calling by a reusable Symbol took **97.8 ns** per call versus **148.1 ns**
-for a C string name. Reusing the name avoided 141 collections in 100,000
-calls to a Ruby method that adds one to an integer.
+With [16,384 sprite references](bench/README.md#releasing-game-objects),
+the median longest combined release and incremental step per cycle
+fell from **351 to 24 µs**. This excludes the initial root snapshot.
+It gives no worst-case guarantee.
 
-A fresh state used 47,523 tracked bytes. The compact build completed the
-100,000-array workload under a 32 KiB VM limit, peaking at 28,830 tracked
+A fresh state used 47,531 tracked bytes. The compact build completed the
+100,000-array workload under a 32 KiB VM limit, peaking at 28,838 tracked
 bytes. The counts exclude host and OS overhead. Use
 [`make bench-pauses`](bench/README.md#scheduling-and-pauses) to measure the
 longest collector call and total collection time on the target machine.
