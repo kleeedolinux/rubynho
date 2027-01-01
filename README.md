@@ -48,11 +48,16 @@ who produced an image. See the [CLI guide](docs/cli-bytecode.md) and the
 
 ## Binary size
 
-The [minimal C host](examples/minimal.c) takes **331.2 KiB** with Ruby
-source support. The [bytecode host](examples/precompiled.c) takes
-**281.2 KiB** including its v1 script. Each links the compact
-static library, opens a state, runs `6 * 7`, checks the integer result and
-closes the state. Both run without the CLI or host I/O callbacks.
+The [bytecode host](examples/precompiled.c) takes **281.2 KiB** including
+its v1 script. The [source host](examples/minimal.c) takes **331.2 KiB**.
+Both link the compact static library, open a state, run `6 * 7`, check
+the integer result and close the state. Neither needs the CLI or host
+I/O callbacks.
+
+For a lower bound, the [state-only example](examples/state.c) takes
+**50.0 KiB**. It calls only `rn_open` and `rn_close` and cannot execute
+scripts. Initializing the built-in modules directly lets the linker
+discard the interpreter and JIT from this executable.
 
 These are complete file sizes in bytes for Rubynho 0.9.0 on macOS 26.6
 arm64 with Apple Clang 21.0.0. Each row links the same object files twice.
@@ -61,17 +66,18 @@ the separate effect of removing symbols with `strip`.
 
 | Minimal executable | Normal link | After `strip` | With `-dead_strip` | With `-dead_strip` and `strip` |
 | --- | ---: | ---: | ---: | ---: |
-| Ruby source | 375,544 | 356,512 | 356,464 | **339,128** |
-| Embedded bytecode | 393,032 | 373,192 | 301,648 | **287,912** |
+| Open and close only | 374,840 | 356,288 | 52,872 | **51,184** |
+| Embedded bytecode | 393,064 | 373,208 | 301,696 | **287,928** |
+| Ruby source | 375,592 | 356,528 | 356,512 | **339,160** |
 
 With symbols removed in both builds, discarding unused code saved
-17,384 bytes for source and 85,280 bytes for bytecode. The source host
+17,368 bytes for source and 85,280 bytes for bytecode. The source host
 still needs the parser and compiler. The bytecode host omits both.
-The latter grew by 16,672 bytes over 0.8.0 on this platform. A smaller
+The latter grew by 16,688 bytes over 0.8.0 on this platform. A smaller
 script image does not imply a smaller executable.
 
 The compact library uses `-Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256`
-and retains the portable JIT. Both hosts and their library use
+and retains the portable JIT. All three hosts and their library use
 `-ffunction-sections -fdata-sections`. The linker flag is
 `-Wl,-dead_strip` on macOS and
 `-Wl,--gc-sections` on Linux. On this Mac, `nm` confirmed that the
@@ -80,24 +86,25 @@ bytecode host retained `rn_loadbytecode` and `rn_pcall` while dropping
 
 | CLI executable | Before strip | After strip |
 | --- | ---: | ---: |
-| Default features, `-Os` | 394,072 | 374,224 (365.5 KiB) |
-| Compact, `-Os` | 393,784 | 373,968 (365.2 KiB) |
+| Default features, `-Os` | 394,120 | 374,240 (365.5 KiB) |
+| Compact, `-Os` | 393,832 | 373,984 (365.2 KiB) |
 
 ```sh
-make -j4 size-minimal    # build, run and measure the two minimal hosts
+make -j4 size-minimal    # build, run and measure all three hosts
 make -j4 sizes           # also measure CLI, callback example and archive
 make -j4 size-lto        # optional link-time optimization with -flto
 ```
 
 Adding `-flto` to the compact build with both stripping steps produced
-**333,496 bytes (325.7 KiB)** for source and **267,288 bytes (261.0 KiB)**
-for bytecode. The compact CLI in 0.6.0 measured 340,304 bytes (332.3 KiB)
-after `strip` on the same machine.
+**34,032 bytes (33.2 KiB)** for state initialization, **267,288 bytes
+(261.0 KiB)** for bytecode and **333,496 bytes (325.7 KiB)** for source.
+The compact CLI in 0.6.0 measured 340,304 bytes (332.3 KiB) after
+`strip` on the same machine.
 
-The [Ubuntu 26.04 CI build](https://github.com/kleeedolinux/rubynho/actions/runs/53182751504/job/164690001612)
-also ran both hosts with Clang. With `--gc-sections` and `strip`, the
-source host took 371,176 bytes (362.5 KiB) and the bytecode host took
-305,640 bytes (298.5 KiB).
+The [Ubuntu 26.04 CI build](https://github.com/kleeedolinux/rubynho/actions/runs/53183765137/job/164693197443)
+also ran all three hosts with Clang. With `--gc-sections` and `strip`,
+the state-only host took 31,048 bytes (30.3 KiB), the bytecode host
+305,640 bytes (298.5 KiB) and the source host 371,176 bytes (362.5 KiB).
 
 The commands write separate builds under `build/sizes/`. Results vary
 with the compiler, linker, platform alignment and the API calls used by
