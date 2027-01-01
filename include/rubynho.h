@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define RN_VERSION "0.8.0"
+#define RN_VERSION "0.9.0"
 typedef struct rn_State rn_State;
 typedef enum {
     RN_OK, RN_SYNTAX, RN_RUNTIME, RN_TYPE, RN_ARGUMENT, RN_NAME,
@@ -26,6 +26,7 @@ typedef int (*rn_CFunction)(rn_State *L);
 /* The writer borrows its bytes until return and must not reenter the state. */
 typedef void (*rn_Writer)(void *data, const char *bytes, size_t length);
 typedef bool (*rn_DumpWriter)(void *data, const void *bytes, size_t len);
+typedef enum { RN_BC_V1 = 1, RN_BC_COMPACT = 2 } rn_BytecodeFormat;
 /* Descriptors must outlive their instances. Never reenter from a finalizer. */
 typedef struct {
     const char *name;
@@ -95,8 +96,14 @@ int rn_error(rn_State *L, const char *message);
  * rn_callmethod takes a receiver in place of the callable. */
 rn_Status rn_loadbuffer(rn_State *L, const char *source, size_t len, const char *name);
 rn_Status rn_loadstring(rn_State *L, const char *source);
-/* Dump without popping. Only load trusted bytecode from a compatible build. */
+/* Dump without popping. rn_dump retains the original v1 wire format.
+ * Only load trusted bytecode from a compatible build. */
 bool rn_dump(rn_State *L, int index, rn_DumpWriter writer, void *data);
+bool rn_dumpx(rn_State *L, int index, rn_BytecodeFormat format, rn_DumpWriter writer, void *data);
+/* A NULL buffer with zero capacity queries the exact size. A short buffer
+ * reports RN_LIMIT and the required size. Discard partial bytes on error. */
+bool rn_dumpbuffer(rn_State *L, int index, rn_BytecodeFormat format,
+                   void *buffer, size_t capacity, size_t *size);
 rn_Status rn_loadbytecode(rn_State *L, const void *bytes, size_t len);
 rn_Status rn_pcall(rn_State *L, int nargs);
 rn_Status rn_eval(rn_State *L, const char *source);

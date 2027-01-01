@@ -7,7 +7,7 @@
 #include <string.h>
 
 typedef struct {
-    bool help, version, stats, check, bytecode;
+    bool help, version, stats, check, bytecode, compact;
     int jit; /* -1 preserves the VM default. */
     const char *code, *path; /* Both NULL for stdin. */
     const char *compile_to;
@@ -58,7 +58,8 @@ static int parse_options(Options *opt, int argc, char **argv)
             else if (strcmp(arg, "--depth") == 0) opt->depth = (size_t)n;
             else if (strcmp(arg, "--gc-step") == 0) opt->gc_step = (size_t)n;
             else opt->memory = (size_t)n;
-        } else if (strcmp(arg, "--compile") == 0 || strcmp(arg, "--bytecode") == 0) {
+        } else if (strcmp(arg, "--compile") == 0 || strcmp(arg, "--compile-compact") == 0 ||
+                   strcmp(arg, "--bytecode") == 0) {
             if (opt->compile_to) {
                 fputs("rubynho: specify only one bytecode mode\n", stderr);
                 return 0;
@@ -74,6 +75,7 @@ static int parse_options(Options *opt, int argc, char **argv)
                 break;
             }
             opt->compile_to = argv[i];
+            opt->compact = strcmp(arg, "--compile-compact") == 0;
         } else if (strcmp(arg, "-e") == 0) {
             if (++i == argc) {
                 fputs("rubynho: -e requires code\n", stderr);

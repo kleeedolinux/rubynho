@@ -3,10 +3,12 @@
 #include "../numeric/num.h"
 #include <float.h>
 
-/* Version 1. Never encode an in-memory enum for values or copy a C struct.
+/* Never encode an in-memory enum for values or copy a C struct.
  * Opcode numbers are versioned with the instruction format. */
-static const uint8_t bc_header[] = { 'R', 'N', 'Y', 'B', 1, 0, 0, 0 };
+static const uint8_t bc_header[] = { 'R', 'N', 'Y', 'B', RN_BC_V1, 0, 0, 0 };
 enum { BC_MAX_BYTES = 64 * 1024 * 1024, BC_INSN = 12, BC_TRAILER = 8 };
+enum { BC_HAS_A = 64, BC_EXT = 128, BC_HAS_B = 16, BC_NEXT_LINE = 32, BC_LINE = 64 };
+_Static_assert((int)OP_PATTERN_KEY < 64, "compact bytecode has six opcode bits");
 enum {
     BC_NIL, BC_FALSE, BC_TRUE, BC_INT, BC_FLOAT, BC_STRING, BC_SYMBOL,
     BC_BIG_POS, BC_BIG_NEG, BC_FUNCTION, BC_OBJECT_CLASS, BC_SOURCE, BC_FROZEN
@@ -37,6 +39,7 @@ typedef struct {
     void *data;
     const String *source;
     size_t total, used;
+    bool compact;
     uint64_t checksum;
     uint8_t buffer[1024];
 } BcWriter;
@@ -84,11 +87,25 @@ static bool bc_word(BcWriter *w, uint64_t value, unsigned width)
     return bc_put(w, bytes, width);
 }
 
+/* Unsigned LEB128 in v2, fixed-width little endian in v1. */
+static bool bc_uint(BcWriter *w, uint64_t value, unsigned width)
+{
+    if (!w->compact) return bc_word(w, value, width);
+    uint8_t bytes[10];
+    size_t n = 0;
+    do {
+        uint8_t part = (uint8_t)(value & 127);
+        value >>= 7;
+        bytes[n++] = value ? (uint8_t)(part | 128) : part;
+    } while (value);
+    return bc_put(w, bytes, n);
+}
+
 static bool bc_string(BcWriter *w, const String *s)
 {
     if (!s || s->len > UINT32_MAX)
         return rn_fail(w->L, RN_BYTECODE, "invalid bytecode string");
-    return bc_word(w, s->len, 4) && bc_put(w, s->data, s->len);
+    return bc_uint(w, s->len, 4) && bc_put(w, s->data, s->len);
 }
 
 static bool bc_function(BcWriter *w, const Function *f, unsigned depth);
@@ -98,8 +115,11 @@ static bool bc_constant(BcWriter *w, Value v, unsigned depth)
     switch (v.type) {
     case RN_NIL: return bc_word(w, BC_NIL, 1);
     case RN_BOOL: return bc_word(w, v.as.boolean ? BC_TRUE : BC_FALSE, 1);
-    case RN_INTEGER:
-        return bc_word(w, BC_INT, 1) && bc_word(w, (uint64_t)v.as.i, 8);
+    case RN_INTEGER: {
+        uint64_t bits = (uint64_t)v.as.i;
+        if (w->compact) bits = (bits << 1) ^ (uint64_t)-(v.as.i < 0);
+        return bc_word(w, BC_INT, 1) && bc_uint(w, bits, 8);
+    }
     case RN_FLOAT: {
         uint64_t bits;
         memcpy(&bits, &v.as.f, sizeof bits);
@@ -114,7 +134,7 @@ static bool bc_constant(BcWriter *w, Value v, unsigned depth)
     case RN_BIGINT: {
         const BigInt *n = v.as.big;
         if (!bc_word(w, n->neg ? BC_BIG_NEG : BC_BIG_POS, 1) ||
-            !bc_word(w, n->len, 4)) return false;
+            !bc_uint(w, n->len, 4)) return false;
         for (size_t i = 0; i < n->len; ++i)
             if (!bc_word(w, n->limbs[i], 4)) return false;
         return true;
@@ -129,6 +149,19 @@ static bool bc_constant(BcWriter *w, Value v, unsigned depth)
     return rn_fail(w->L, RN_BYTECODE, "unsupported bytecode constant");
 }
 
+static bool bc_compact_insn(BcWriter *w, Insn ins, uint32_t previous)
+{
+    if (ins.op >= BC_HAS_A || ins.flags > 15)
+        return rn_fail(w->L, RN_BYTECODE, "unsupported compact instruction");
+    unsigned ext = ins.flags | (ins.b ? BC_HAS_B : 0);
+    if (ins.line != previous)
+        ext |= previous != UINT32_MAX && ins.line == previous + 1 ? BC_NEXT_LINE : BC_LINE;
+    unsigned op = ins.op | (ins.a ? BC_HAS_A : 0) | (ext ? BC_EXT : 0);
+    return bc_word(w, op, 1) && (!ext || bc_word(w, ext, 1)) &&
+           (!ins.a || bc_uint(w, ins.a, 4)) && (!ins.b || bc_uint(w, ins.b, 2)) &&
+           (!(ext & BC_LINE) || bc_uint(w, ins.line, 4));
+}
+
 static bool bc_function(BcWriter *w, const Function *f, unsigned depth)
 {
     if (depth >= RN_PARSE_DEPTH || f->count > UINT32_MAX || f->const_count > UINT32_MAX)
@@ -139,11 +172,17 @@ static bool bc_function(BcWriter *w, const Function *f, unsigned depth)
                      (unsigned)f->has_rest << 2 | (unsigned)f->keywords << 3 |
                      (unsigned)f->keyword_required << 4 | (unsigned)f->reject_keywords << 5;
     if (!bc_string(w, f->name) || !bc_word(w, flags, 1) ||
-        !bc_word(w, f->locals, 4) || !bc_word(w, f->arity, 4) ||
-        !bc_word(w, f->min_arity, 4) || !bc_word(w, f->post_count, 4) ||
-        !bc_word(w, f->count, 4) || !bc_word(w, f->const_count, 4)) return false;
+        !bc_uint(w, f->locals, 4) || !bc_uint(w, f->arity, 4) ||
+        !bc_uint(w, f->min_arity, 4) || !bc_uint(w, f->post_count, 4) ||
+        !bc_uint(w, f->count, 4) || !bc_uint(w, f->const_count, 4)) return false;
+    uint32_t line = 1;
     for (size_t i = 0; i < f->count; ++i) {
         Insn ins = f->code[i];
+        if (w->compact) {
+            if (!bc_compact_insn(w, ins, line)) return false;
+            line = ins.line;
+            continue;
+        }
         uint8_t bytes[BC_INSN] = { ins.op, ins.flags };
         bc_pack(bytes + 2, ins.b, 2);
         bc_pack(bytes + 4, ins.a, 4);
@@ -155,17 +194,21 @@ static bool bc_function(BcWriter *w, const Function *f, unsigned depth)
     return true;
 }
 
-bool rn_dump(rn_State *L, int index, rn_DumpWriter writer, void *data)
+bool rn_dumpx(rn_State *L, int index, rn_BytecodeFormat format, rn_DumpWriter writer, void *data)
 {
     if (!L || !rn_begin_call(L)) return false;
     const Value *v = rn_api_at(L, index);
     bool ok = false;
-    if (!writer || !v) rn_fail(L, RN_API, "invalid bytecode dump arguments");
+    if (!writer || !v || (format != RN_BC_V1 && format != RN_BC_COMPACT))
+        rn_fail(L, RN_API, "invalid bytecode dump arguments");
     else if (v->type != RN_FUNCTION) rn_fail(L, RN_TYPE, "expected a compiled function");
     else if (rn_charge(L, 0)) {
         BcWriter w = { .L=L, .write=writer, .data=data, .source=v->as.fn->source,
-                       .checksum=rn_string_hash("", 0) };
-        ok = bc_put(&w, bc_header, sizeof bc_header) && bc_string(&w, w.source) &&
+                       .compact=format == RN_BC_COMPACT, .checksum=rn_string_hash("", 0) };
+        uint8_t header[sizeof bc_header];
+        memcpy(header, bc_header, sizeof header);
+        header[4] = (uint8_t)format;
+        ok = bc_put(&w, header, sizeof header) && bc_string(&w, w.source) &&
              bc_function(&w, v->as.fn, 0) && bc_flush(&w) &&
              bc_word(&w, w.checksum, BC_TRAILER) && bc_flush(&w);
     }
@@ -173,11 +216,45 @@ bool rn_dump(rn_State *L, int index, rn_DumpWriter writer, void *data)
     return ok;
 }
 
+bool rn_dump(rn_State *L, int index, rn_DumpWriter writer, void *data)
+{
+    return rn_dumpx(L, index, RN_BC_V1, writer, data);
+}
+
+typedef struct {
+    uint8_t *bytes;
+    size_t capacity, used;
+} BcBuffer;
+
+static bool bc_append(void *context, const void *bytes, size_t len)
+{
+    BcBuffer *b = context;
+    /* Count through the final chunk on a short buffer. The encoder caps
+     * the complete image, including its checksum, at BC_MAX_BYTES. */
+    if (b->used <= b->capacity && len <= b->capacity - b->used && len)
+        memcpy(b->bytes + b->used, bytes, len);
+    b->used += len;
+    return true;
+}
+
+bool rn_dumpbuffer(rn_State *L, int index, rn_BytecodeFormat format,
+                   void *buffer, size_t capacity, size_t *size)
+{
+    BcBuffer b = {buffer, capacity, 0};
+    rn_DumpWriter writer = size && (buffer || !capacity) ? bc_append : NULL;
+    if (!rn_dumpx(L, index, format, writer, &b)) return false;
+    *size = b.used;
+    if (buffer && b.used > capacity)
+        return rn_fail(L, RN_LIMIT, "bytecode output buffer too small");
+    return true;
+}
+
 typedef struct {
     rn_State *L;
     const uint8_t *next;
     size_t left;
     String *source;
+    bool compact;
 } BcReader;
 
 static const uint8_t *bc_take(BcReader *r, size_t n)
@@ -192,11 +269,44 @@ static const uint8_t *bc_take(BcReader *r, size_t n)
     return bytes;
 }
 
+/* Require the shortest LEB128 representation. Check the last payload
+ * against the destination width before shifting, including bit 63. */
+static bool bc_var(BcReader *r, uint64_t limit, uint64_t *out)
+{
+    uint64_t n = 0;
+    for (unsigned shift = 0; shift < 64; shift += 7) {
+        const uint8_t *p = bc_take(r, 1);
+        if (!p) return false;
+        uint64_t part = *p & 127u;
+        if (part > (limit >> shift) || (!*p && shift)) break;
+        n |= part << shift;
+        if (!(*p & 128)) {
+            *out = n;
+            return true;
+        }
+        if ((limit >> shift) <= 127) break;
+    }
+    return rn_fail(r->L, RN_BYTECODE, "invalid compact integer");
+}
+
+static bool bc_read_count(BcReader *r, uint32_t *out)
+{
+    uint64_t n;
+    if (r->compact) {
+        if (!bc_var(r, UINT32_MAX, &n)) return false;
+    } else {
+        const uint8_t *p = bc_take(r, 4);
+        if (!p) return false;
+        n = bc_unpack(p, 4);
+    }
+    *out = (uint32_t)n;
+    return true;
+}
+
 static String *bc_read_string(BcReader *r, bool name)
 {
-    const uint8_t *length = bc_take(r, 4);
-    if (!length) return NULL;
-    size_t len = (uint32_t)bc_unpack(length, 4);
+    uint32_t len;
+    if (!bc_read_count(r, &len)) return NULL;
     const uint8_t *bytes = bc_take(r, len);
     if (!bytes) return NULL;
     if (name && memchr(bytes, 0, len)) {
@@ -219,6 +329,13 @@ static bool bc_read_constant(BcReader *r, unsigned depth, Value *out)
     case BC_OBJECT_CLASS: *out = rn_obj(RN_CLASS, r->L->object_class); return true;
     case BC_SOURCE: *out = rn_obj(RN_STRING, r->source); return true;
     case BC_INT: case BC_FLOAT: {
+        if (tag == BC_INT && r->compact) {
+            uint64_t bits;
+            if (!bc_var(r, UINT64_MAX, &bits)) return false;
+            int64_t magnitude = (int64_t)(bits >> 1);
+            *out = rn_int(bits & 1 ? -1 - magnitude : magnitude);
+            return true;
+        }
         p = bc_take(r, 8);
         if (!p) return false;
         uint64_t n = bc_unpack(p, 8);
@@ -240,9 +357,8 @@ static bool bc_read_constant(BcReader *r, unsigned depth, Value *out)
         return true;
     }
     case BC_BIG_NEG: case BC_BIG_POS: {
-        p = bc_take(r, 4);
-        if (!p) return false;
-        size_t count = (uint32_t)bc_unpack(p, 4);
+        uint32_t count;
+        if (!bc_read_count(r, &count)) return false;
         if (count < 2 || count > NUM_MAX_LIMBS || count > r->left / 4)
             return rn_fail(r->L, RN_BYTECODE, "invalid integer size");
         p = bc_take(r, count * 4);
@@ -266,6 +382,41 @@ static bool bc_read_constant(BcReader *r, unsigned depth, Value *out)
     }
 }
 
+static bool bc_read_compact(BcReader *r, Function *f)
+{
+    uint32_t line = 1;
+    while (f->count < f->capacity) {
+        const uint8_t *p = bc_take(r, 1);
+        if (!p) return false;
+        unsigned op = *p, ext = 0;
+        if (op & BC_EXT) {
+            p = bc_take(r, 1);
+            if (!p) return false;
+            ext = *p;
+            if (!ext || ext >= 128 || ((ext & BC_LINE) && (ext & BC_NEXT_LINE)))
+                return rn_fail(r->L, RN_BYTECODE, "invalid compact instruction flags");
+        }
+        uint64_t a = 0, b = 0;
+        if ((op & BC_HAS_A) && (!bc_var(r, UINT32_MAX, &a) || !a))
+            return rn_fail(r->L, RN_BYTECODE, "invalid compact operand A");
+        if ((ext & BC_HAS_B) && (!bc_var(r, UINT16_MAX, &b) || !b))
+            return rn_fail(r->L, RN_BYTECODE, "invalid compact operand B");
+        if (ext & BC_NEXT_LINE) {
+            if (line == UINT32_MAX)
+                return rn_fail(r->L, RN_BYTECODE, "bytecode line overflow");
+            ++line;
+        } else if (ext & BC_LINE) {
+            uint32_t previous = line;
+            if (!bc_read_count(r, &line)) return false;
+            if (line == previous || (previous != UINT32_MAX && line == previous + 1))
+                return rn_fail(r->L, RN_BYTECODE, "noncanonical bytecode line");
+        }
+        f->code[f->count++] = (Insn){(uint8_t)(op & 63), (uint8_t)(ext & 15),
+                                     (uint16_t)b, (uint32_t)a, line};
+    }
+    return true;
+}
+
 /* No safepoints during decoding. Keep counts of initialized elements and
  * capacities of owned buffers accurate even on a partial read or OOM. */
 static Function *bc_read_function(BcReader *r, unsigned depth)
@@ -277,13 +428,16 @@ static Function *bc_read_function(BcReader *r, unsigned depth)
     }
     String *name = bc_read_string(r, true);
     if (!name) return NULL;
-    const uint8_t *h = bc_take(r, 25);
+    const uint8_t *h = bc_take(r, 1);
     if (!h) return NULL;
     unsigned flags = h[0];
-    size_t code = (uint32_t)bc_unpack(h + 17, 4);
-    size_t constants = (uint32_t)bc_unpack(h + 21, 4);
-    if (!name->len || flags > 63 || !code || code > r->left / BC_INSN ||
-        constants > r->left - code * BC_INSN ||
+    uint32_t fields[6];
+    for (unsigned i = 0; i < 6; ++i)
+        if (!bc_read_count(r, fields + i)) return NULL;
+    size_t code = fields[4], constants = fields[5];
+    size_t minimum = r->compact ? 1 : BC_INSN;
+    if (!name->len || flags > 63 || !code || code > r->left / minimum ||
+        constants > r->left - code * minimum ||
         code > SIZE_MAX / sizeof(Insn) || constants > SIZE_MAX / sizeof(Value)) {
         rn_fail(L, RN_BYTECODE, "invalid function header");
         return NULL;
@@ -299,18 +453,23 @@ static Function *bc_read_function(BcReader *r, unsigned depth)
     f->keywords = (flags & 8) != 0;
     f->keyword_required = (flags & 16) != 0;
     f->reject_keywords = (flags & 32) != 0;
-    f->locals = (uint32_t)bc_unpack(h + 1, 4);
-    f->arity = (uint32_t)bc_unpack(h + 5, 4);
-    f->min_arity = (uint32_t)bc_unpack(h + 9, 4);
-    f->post_count = (uint32_t)bc_unpack(h + 13, 4);
+    f->locals = fields[0];
+    f->arity = fields[1];
+    f->min_arity = fields[2];
+    f->post_count = fields[3];
     f->code = rn_resize(L, NULL, 0, code * sizeof(Insn));
     if (!f->code) return NULL;
-    f->capacity = f->count = code;
-    const uint8_t *p = bc_take(r, code * BC_INSN);
-    if (!p) return NULL;
-    for (size_t i = 0; i < code; ++i, p += BC_INSN) {
-        f->code[i] = (Insn){ p[0], p[1], (uint16_t)bc_unpack(p + 2, 2),
-                             (uint32_t)bc_unpack(p + 4, 4), (uint32_t)bc_unpack(p + 8, 4) };
+    f->capacity = code;
+    if (r->compact) {
+        if (!bc_read_compact(r, f)) return NULL;
+    } else {
+        const uint8_t *p = bc_take(r, code * BC_INSN);
+        if (!p) return NULL;
+        for (size_t i = 0; i < code; ++i, p += BC_INSN) {
+            f->code[i] = (Insn){ p[0], p[1], (uint16_t)bc_unpack(p + 2, 2),
+                                 (uint32_t)bc_unpack(p + 4, 4), (uint32_t)bc_unpack(p + 8, 4) };
+        }
+        f->count = code;
     }
     if (constants) {
         f->constants = rn_resize(L, NULL, 0, constants * sizeof(Value));
@@ -327,7 +486,8 @@ static Function *bc_read_function(BcReader *r, unsigned depth)
 static Function *bc_decode(rn_State *L, const uint8_t *bytes, size_t len)
 {
     if (len < sizeof bc_header + BC_TRAILER ||
-        memcmp(bytes, bc_header, sizeof bc_header) != 0) {
+        memcmp(bytes, bc_header, 4) || (bytes[4] != RN_BC_V1 && bytes[4] != RN_BC_COMPACT) ||
+        bytes[5] || bytes[6] || bytes[7]) {
         rn_fail(L, RN_BYTECODE, "unknown bytecode format or version");
         return NULL;
     }
@@ -337,7 +497,8 @@ static Function *bc_decode(rn_State *L, const uint8_t *bytes, size_t len)
         rn_fail(L, RN_BYTECODE, "bytecode checksum mismatch");
         return NULL;
     }
-    BcReader reader = { .L=L, .next=bytes + sizeof bc_header, .left=len - sizeof bc_header };
+    BcReader reader = { .L=L, .next=bytes + sizeof bc_header, .left=len - sizeof bc_header,
+                        .compact=bytes[4] == RN_BC_COMPACT };
     reader.source = bc_read_string(&reader, true);
     if (!reader.source) return NULL;
     Function *f = bc_read_function(&reader, 0);

@@ -17,6 +17,23 @@ expect "Hello two words
 $src" "$exe" --bytecode "$artifact" 'two words' --stats
 reject "$exe" "$artifact"
 reject "$exe" --bytecode "$src"
+compact="$tmp/small.rnb"
+expect '' "$exe" --compile-compact "$compact" "$src"
+[ "$(wc -c < "$compact")" -lt "$(wc -c < "$artifact")" ] || fail 'compact image did not shrink'
+expect 'Bytecode OK' "$exe" -c --bytecode "$compact"
+expect "Hello two words
+--stats
+$src" "$exe" --bytecode "$compact" 'two words' --stats
+reject "$exe" --compile-compact "$compact" -e '1'
+reject "$exe" --compile-compact "$tmp/no.rnb" --compile "$tmp/no2.rnb" "$src"
+reject "$exe" --compile-compact "$tmp/no.rnb" --bytecode "$artifact"
+reject "$exe" -c --compile-compact "$tmp/no.rnb" -e '1'
+reject "$exe" --compile-compact
+expect '' "$exe" --compile-compact "$tmp/lines.rnb" -e 'x=4
+
+x / 0'
+reject "$exe" --bytecode "$tmp/lines.rnb"
+grep -q -- '-e:3:' "$tmp/error" || fail 'lost compact source line'
 
 # Compiling cannot overwrite an existing file or follow an output symlink.
 cp "$artifact" "$tmp/first.rnb"

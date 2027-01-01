@@ -63,8 +63,13 @@ while read -r suite name; do
         fi
     fi
     [ "$vm" != --oracle-only ] || continue
-    if [ "${RN_COMPAT_BYTECODE:-0}" = 1 ]; then
-        "$vm" --compile "$tmp/$name.rnyb" "$source"
+    if [ "${RN_COMPAT_BYTECODE:-0}" != 0 ]; then
+        case "$RN_COMPAT_BYTECODE" in
+            1) compile=--compile ;;
+            2) compile=--compile-compact ;;
+            *) echo 'RN_COMPAT_BYTECODE must be 0, 1 or 2' >&2; exit 2 ;;
+        esac
+        "$vm" "$compile" "$tmp/$name.rnyb" "$source"
         "$vm" -c --bytecode "$tmp/$name.rnyb" > "$tmp/check"
         set -- --bytecode "$tmp/$name.rnyb"
     else

@@ -16,7 +16,8 @@ static void usage(rn_Config config)
          "\n"
          "  -e CODE         Run an inline program\n"
          "  -c              Check source or bytecode without running\n"
-         "  --compile OUT   Save bytecode to a new file without running\n"
+         "  --compile OUT   Save v1 bytecode to a new file without running\n"
+         "  --compile-compact OUT   Save compact v2 bytecode instead\n"
          "  --bytecode IN   Load trusted bytecode from a compatible build\n"
          "  --no-jit        Run only the bytecode interpreter\n"
          "  --jit           Enable portable JIT compilation\n"
@@ -87,7 +88,7 @@ static bool write_bytecode(void *data, const void *bytes, size_t len)
     return true;
 }
 
-static int save_bytecode(rn_State *L, const char *path)
+static int save_bytecode(rn_State *L, const char *path, bool compact)
 {
     /* C11 exclusive creation protects the source and any previous artifact. */
     Dump dump = {.file = fopen(path, "wbx")};
@@ -95,7 +96,7 @@ static int save_bytecode(rn_State *L, const char *path)
         perror(path);
         return 1;
     }
-    bool ok = rn_dump(L, -1, write_bytecode, &dump);
+    bool ok = rn_dumpx(L, -1, compact ? RN_BC_COMPACT : RN_BC_V1, write_bytecode, &dump);
     errno = 0;
     if (fclose(dump.file) != 0 && !dump.error) dump.error = errno ? errno : EIO;
     if (ok && !dump.error) return 0;
@@ -129,7 +130,7 @@ static int run(rn_State *L, const Options *opt)
                                     : rn_loadbuffer(L, source, len, name);
     free(buffer);
     if (status == RN_OK) {
-        if (opt->compile_to) return save_bytecode(L, opt->compile_to);
+        if (opt->compile_to) return save_bytecode(L, opt->compile_to, opt->compact);
         if (opt->check) puts(opt->bytecode ? "Bytecode OK" : "Syntax OK");
         else status = rn_pcall(L, 0);
     } else if (opt->bytecode) {

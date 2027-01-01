@@ -42,6 +42,9 @@ compat: all
 	sh tests/compat/run.sh $(CLI) --strict
 bench: all
 	sh bench/run.sh $(CLI)
+.PHONY: bench-bytecode
+bench-bytecode: all
+	sh bench/bytecode.sh $(CLI)
 .PHONY: bench-embedded
 bench-embedded: $(BUILD)/bench/embedded.o $(LIB)
 	$(CC) $(LDFLAGS) -o $(BUILD)/bench/embedded $^ $(LDLIBS)
@@ -53,6 +56,7 @@ bench-pauses bench-host bench-literals: bench-%: $(BUILD)/bench/%.o $(LIB)
 .PHONY: compat-bytecode
 compat-bytecode: all
 	RN_COMPAT_BYTECODE=1 sh tests/compat/run.sh $(CLI) --strict
+	RN_COMPAT_BYTECODE=2 sh tests/compat/run.sh $(CLI) --strict
 .PHONY: userdata
 userdata: $(LIB) examples/userdata.cpp
 	$(CXX) $(INCLUDES) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -Wall -Wextra -Wpedantic examples/userdata.cpp $(LIB) $(LDFLAGS) $(LDLIBS) -o $(BUILD)/userdata

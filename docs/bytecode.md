@@ -51,6 +51,61 @@ image reports `RN_BYTECODE`. Exhaustion reports `RN_MEMORY` or `RN_LIMIT`.
 Invalid API arguments and a rejected writer callback report `RN_API`.
 An attempt to dump a value of the wrong type reports `RN_TYPE`.
 
+## Writing to a fixed buffer
+
+The [game example](../examples/frame.c) compiles a scene into 1 KiB of
+host storage. For a function on top of the stack, write the whole image
+in one call.
+
+```c
+unsigned char bytes[1024];
+size_t size;
+if (!rn_dumpbuffer(L, -1, RN_BC_COMPACT, bytes, sizeof bytes, &size))
+    return false;
+/* bytes[0..size) can now be copied or passed to rn_loadbytecode. */
+```
+
+Use `rn_dumpbuffer(L, -1, RN_BC_COMPACT, NULL, 0, &size)` for an exact
+size query. The query walks the function tree and consumes work. A short
+buffer yields `RN_LIMIT` and the required size. Other errors leave the size
+untouched. Discard any partial bytes on failure. The buffer and size
+output must be separate writable host storage. No callback or extra
+allocation proportional to the image is required.
+
+`rn_dumpx(L, index, RN_BC_COMPACT, writer, context)` streams the same bytes
+to a callback. Use `RN_BC_V1` with either interface to select the original
+format. Existing callers of `rn_dump` keep writing v1.
+
+## Compact version 2
+
+The header version byte at offset 4 is 2. The framing, checksum, constant
+tags and function tree have the same meaning as v1. Names, embedded NULs
+in strings and every instruction's source line survive a round trip.
+
+- String lengths, limb counts and the six function header fields use
+  unsigned LEB128, limited to 32 bits. The flags byte is unchanged.
+- Tag 3 maps signed integers to unsigned 64-bit values using ZigZag
+  (`0, -1, 1, -2` map to `0, 1, 2, 3`) and writes the result as unsigned
+  LEB128. Floats and large integer limbs retain their fixed widths.
+- Each instruction starts with a byte containing the opcode in bits 0–5.
+  Bit 6 indicates a nonzero A operand. Bit 7 indicates that an extension
+  byte follows immediately.
+- The extension stores flags in bits 0–3. Bit 4 indicates a nonzero B
+  operand. Bit 5 advances the current line by one. Bit 6 specifies an
+  absolute line. Bit 7 is reserved. The line starts at 1 in each function
+  and carries over when both line bits are clear.
+- After the opcode and optional extension, write the indicated fields in
+  order A, B, absolute line. They use unsigned LEB128 with bounds of
+  32, 16 and 32 bits respectively. Missing operands are zero.
+
+The reader rejects overlong integers, redundant operands or extensions,
+conflicting line modes, line increments past the 32-bit limit and absolute
+lines that could use either shorter form. Both readers reconstruct the
+same in-memory instructions and run the same verifier. On arm64 the
+temporary control-flow table takes 8 bytes per instruction and an extra
+12 for functions with exception regions. Local variables, constant flags
+and checks of nested functions require additional space.
+
 ## Version 1 format
 
 All multibyte fields use little-endian order with no padding. Strings are a

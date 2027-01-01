@@ -28,15 +28,19 @@ including strings that look like options.
 
 ```sh
 build/rubynho --compile build/loop.rnb bench/integers.rb
+build/rubynho --compile-compact build/loop-v2.rnb bench/integers.rb
+build/rubynho --bytecode build/loop-v2.rnb
 printf '%s\n' 'puts 6 * 7' | build/rubynho --compile build/answer.rnb -
 build/rubynho --steps 10000 --memory 8388608 --bytecode build/answer.rnb
 ```
 
-- `--compile OUT` accepts a source path, `-e CODE`, or stdin when the source
-  path is omitted or set to `-`. It rejects `-c` and guest arguments.
+- `--compile OUT` writes the original v1 format. `--compile-compact OUT`
+  writes [compact v2](bytecode.md#compact-version-2), available since
+  Rubynho 0.9.0. Both accept a source path, `-e CODE`, or stdin when the
+  path is omitted or set to `-`. Both reject `-c` and guest arguments.
 - The output must be a new file. The CLI refuses to replace existing files
   or follow an output symlink. Wait for a successful exit before using it.
-- `--bytecode IN` requires a named file. Use `./` for artifact names beginning
+- `--bytecode IN` detects either version from a named file. Use `./` for artifact names beginning
   with a dash. The `.rnb` suffix is conventional. Ordinary file arguments
   always select source mode. Ruby code has no bytecode file access.
 - Source input is capped at 4 MiB. Binary input and output are each capped

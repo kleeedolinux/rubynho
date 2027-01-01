@@ -3,7 +3,6 @@
 #include "rubynho.h"
 #include <inttypes.h>
 #include <stdio.h>
-#include <string.h>
 
 static const char scene[] =
     "class Sprite\n"
@@ -21,23 +20,14 @@ static const char scene[] =
     "end\n"
     "Scene.new";
 
-typedef struct { unsigned char data[4096]; size_t used; } Image;
-
-static bool save(void *context, const void *data, size_t n)
-{
-    Image *image = context;
-    if (n > sizeof image->data - image->used) return false;
-    if (n) memcpy(image->data + image->used, data, n);
-    image->used += n;
-    return true;
-}
+typedef struct { unsigned char data[1024]; size_t used; } Image;
 
 static bool compile_scene(Image *image)
 {
     rn_State *L = rn_open();
     if (!L) return false;
     bool ok = rn_loadbuffer(L, scene, sizeof scene - 1, "scene.rb") == RN_OK &&
-              rn_dump(L, -1, save, image);
+              rn_dumpbuffer(L, -1, RN_BC_COMPACT, image->data, sizeof image->data, &image->used);
     if (!ok) fprintf(stderr, "%s\n", rn_lasterror(L));
     rn_close(L);
     return ok;
