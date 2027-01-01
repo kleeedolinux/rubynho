@@ -69,6 +69,16 @@ bool rn_collection_method(RN_METHOD_ARGS)
         return true;
     }
     if (rn_name_is(name, "dig")) return col_dig(L, recv, argc, argv, out);
+    /* Ruby's built-in Hash ignores the key hint and returns the whole
+     * receiver. Custom classes may use the hint to build a smaller hash. */
+    if (array ? rn_name_is(name, "deconstruct") : rn_name_is(name, "deconstruct_keys")) {
+        int expected = array ? 0 : 1;
+        if (argc != expected)
+            return rn_fail(L, RN_ARGUMENT, "wrong number of arguments (given %d, expected %d)",
+                           argc, expected);
+        *out = recv;
+        return true;
+    }
     if (rn_name_is(name, "dup") || rn_name_is(name, "clone")) {
         if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
         return copy(L, recv, out);

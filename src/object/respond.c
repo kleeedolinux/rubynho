@@ -16,6 +16,8 @@ static bool listed(const String *key, const char *list)
 
 static bool known(rn_State *L, Value recv, String *key, bool priv)
 {
+    if (recv.type == RN_ARRAY && rn_name_is(key, "deconstruct")) return true;
+    if (recv.type == RN_HASH && rn_name_is(key, "deconstruct_keys")) return true;
     if (listed(key, "class nil? ! itself is_a? kind_of? instance_of? == != === equal? eql? <=> "
                     "to_s inspect respond_to? send public_send __send__ tap then yield_self "
                     "instance_variables instance_variable_get instance_variable_set "

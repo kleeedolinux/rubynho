@@ -6,6 +6,9 @@ static const struct {
     const char *source;
     const char *expected;
 } cases[] = {
+    {"a = [1, 2]; a.deconstruct.equal?(a).to_s", "true"},
+    {"h = {a: 1, b: 2}; h.deconstruct_keys([:a]).equal?(h).to_s", "true"},
+    {"h = {a: 1}; [h.deconstruct_keys(nil), h.deconstruct_keys(3)].map { |x| x.equal?(h) }.join", "truetrue"},
     {"a = [2, 3, 5]; [a[-3], a[-1], a[-4]].join(':')", "2:5:"},
     {"a = [1, 2, 3, 4]; a[1..-2].join('-')", "2-3"},
     {"a = [1, 2, 3, 4]; a[-3...-1].join('-')", "2-3"},
@@ -38,6 +41,9 @@ static const struct {
     const char *source;
     rn_Status expected;
 } failures[] = {
+    {"[].deconstruct(nil)", RN_ARGUMENT},
+    {"{}.deconstruct_keys", RN_ARGUMENT},
+    {"{}.deconstruct_keys(nil, nil)", RN_ARGUMENT},
     {"a = []; a.push(a); a.join", RN_ARGUMENT},
     {"a = []; a.push(a); a.flatten", RN_ARGUMENT},
     {"[1].concat(2)", RN_TYPE},
