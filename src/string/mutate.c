@@ -1,4 +1,5 @@
 #include "str.h"
+#include "numeric/num.h"
 
 static bool frozen_error(rn_State *L) {
     const char *message = "can't modify frozen String";
@@ -35,17 +36,28 @@ static void adopt(rn_State *L, String *s, String *data) {
     s->chars = data->chars;
 }
 
-static size_t part(Value arg, char encoded[4], const char **data) {
+/* Integer modulo 256, including promoted negative integers. */
+static unsigned char low_byte(Value v) {
+    if (v.type == RN_INTEGER) return (unsigned char)v.as.i;
+    uint32_t word = v.as.big->limbs[0];
+    return (unsigned char)(v.as.big->neg ? 0u - word : word);
+}
+
+static size_t part(Value arg, bool raw, char encoded[4], const char **data) {
     if (arg.type == RN_STRING) {
         *data = arg.as.str->data;
         return arg.as.str->len;
     }
     *data = encoded;
+    if (raw && num_is_int(arg)) {
+        ((unsigned char *)encoded)[0] = low_byte(arg);
+        return 1;
+    }
     if (arg.type != RN_INTEGER || arg.as.i < 0 || arg.as.i > 0x10ffff) return 0;
     return rn_u8_encode((uint32_t)arg.as.i, encoded);
 }
 
-static bool mutate_append(rn_State *L, String *s, int argc, const Value *argv) {
+static bool mutate_append(rn_State *L, String *s, int argc, const Value *argv, bool raw) {
     /* Validate the entire argument list before writing. Repeated aliases
      * of the receiver must all see the original bytes. */
     size_t len = s->len;
@@ -53,7 +65,7 @@ static bool mutate_append(rn_State *L, String *s, int argc, const Value *argv) {
     for (int i = 0; i < argc; ++i) {
         char encoded[4];
         const char *bytes;
-        size_t n = part(argv[i], encoded, &bytes);
+        size_t n = part(argv[i], raw, encoded, &bytes);
         if (!n && argv[i].type != RN_STRING) {
             if (argv[i].type == RN_INTEGER || argv[i].type == RN_BIGINT)
                 return rn_fail(L, RN_RANGE, "invalid Unicode codepoint");
@@ -82,7 +94,7 @@ static bool mutate_append(rn_State *L, String *s, int argc, const Value *argv) {
     for (int i = 0; i < argc; ++i) {
         char encoded[4];
         const char *bytes;
-        size_t n = part(argv[i], encoded, &bytes);
+        size_t n = part(argv[i], raw, encoded, &bytes);
         memcpy(data->data + offset, bytes, n);
         offset += n;
     }
@@ -170,20 +182,103 @@ static bool string_splice(RN_METHOD_ARGS) {
     return true;
 }
 
+/* Positions are converted first. A to_int or to_str callback may change
+ * either string, so no offsets or data pointers can survive conversion. */
+typedef struct { int64_t start, length; bool range, exclusive; } ByteSpan;
+
+static bool byte_span_args(rn_State *L, const Value *args, bool ranged, ByteSpan *span) {
+    if (!ranged)
+        return rn_str_as_long(L, args[0], &span->start) &&
+               rn_str_as_long(L, args[1], &span->length);
+    if (args[0].type != RN_RANGE_VALUE) return rn_fail(L, RN_TYPE, "expected Range");
+    const Range *range = args[0].as.range;
+    *span = (ByteSpan){0, INT64_MAX, true, range->exclusive};
+    return (range->start.type == RN_NIL || rn_str_as_long(L, range->start, &span->start)) &&
+           (range->end.type == RN_NIL || rn_str_as_long(L, range->end, &span->length));
+}
+
+static bool byte_positions(rn_State *L, const String *s, ByteSpan span,
+                           size_t *start, size_t *len) {
+    int64_t size = (int64_t)s->len;
+    int64_t i = span.start, n = span.length;
+    if (i < 0) i += size;
+    if (i < 0 || i > size)
+        return rn_fail(L, span.range ? RN_RANGE : RN_INDEX, "index out of string");
+    if (span.range) {
+        if (n < 0) n += size;
+        if (!span.exclusive && n < size) ++n;
+        n = n > i ? n - i : 0;
+    } else if (n < 0) return rn_fail(L, RN_INDEX, "negative byte length");
+    if (n > size - i) n = size - i;
+    *start = (size_t)i;
+    *len = (size_t)n;
+    return true;
+}
+
+static bool byte_splice(rn_State *L, String *s, int argc, const Value *argv, Value *out) {
+    if (argc != 2 && argc != 3 && argc != 5)
+        return rn_fail(L, RN_ARGUMENT, "bytesplice expects 2, 3 or 5 arguments");
+    bool ranged = argc == 2 || (argc == 3 && !num_is_int(argv[0]));
+    int source = ranged ? 1 : 2;
+    ByteSpan dst = {0}, src = {0, INT64_MAX, false, false};
+    size_t pos, removed, from, count;
+    if (!byte_span_args(L, argv, ranged, &dst)) return false;
+    /* Ruby checks both range bounds before testing character boundaries.
+     * A later coercion can still change lengths, so revalidate the target. */
+    if (ranged && !byte_positions(L, s, dst, &pos, &removed)) return false;
+    if (argc > source + 1 && !byte_span_args(L, argv + source + 1, ranged, &src))
+        return false;
+    const String *part = rn_str_as_string(L, argv[source]);
+    if (!part || !byte_positions(L, s, dst, &pos, &removed) ||
+        !byte_positions(L, part, src, &from, &count) ||
+        !rn_str_check_boundary(L, s, pos) || !rn_str_check_boundary(L, s, pos + removed) ||
+        !rn_str_check_boundary(L, part, from) || !rn_str_check_boundary(L, part, from + count) ||
+        !writable(L, s)) return false;
+    size_t keep = s->len - removed;
+    if (count > UINT32_MAX - sizeof(String) - 1 - keep)
+        return rn_fail(L, RN_MEMORY, "string too long");
+    size_t size = keep + count;
+    if (!rn_charge(L, size)) return false;
+
+    /* Reuse existing private capacity. When the source is the receiver,
+     * Ruby reads the requested bytes after moving the tail. Preserve all
+     * original bytes until then, including bytes beyond a shortened end. */
+    String *data = s->storage ? s->storage : s;
+    if (size > data->obj.size - sizeof(String) - 1) {
+        data = rn_string_new(L, size);
+        if (!data) return false;
+        memcpy(data->data, s->data, s == part ? s->len : pos);
+    }
+    memmove(data->data + pos + count, s->data + pos + removed, keep - pos);
+    const char *source_bytes = s == part ? data->data : part->data;
+    memmove(data->data + pos, source_bytes + from, count);
+    data->len = size;
+    data->data[size] = '\0';
+    rn_string_seal(data);
+    if (data != s) adopt(L, s, data);
+    *out = rn_obj(RN_STRING, s);
+    return true;
+}
+
 bool rn_str_mutate(RN_METHOD_ARGS) {
     String *s = recv.as.str;
     if (rn_name_is(name, "[]=") || rn_name_is(name, "insert") ||
         rn_name_is(name, "prepend") || rn_name_is(name, "slice!"))
         return string_splice(L, recv, name, argc, argv, block, out);
+    if (rn_name_is(name, "bytesplice"))
+        return byte_splice(L, s, argc, argv, out);
     if (rn_name_is(name, "setbyte")) {
         if (argc != 2) return rn_fail(L, RN_ARGUMENT, "setbyte expects two arguments");
-        if (argv[0].type != RN_INTEGER || argv[1].type != RN_INTEGER)
-            return rn_fail(L, RN_TYPE, "expected integer index and value");
-        int64_t i = argv[0].as.i;
+        int64_t i;
+        Value n = argv[1];
+        if (!rn_str_as_long(L, argv[0], &i)) return false;
+        if (n.type == RN_FLOAT) {
+            if (!num_double_int(L, n.as.f, &n)) return false;
+        } else if (!rn_str_as_integer(L, n, &n)) return false;
         if (i < 0) i += (int64_t)s->len;
         if (i < 0 || (uint64_t)i >= s->len) return rn_fail(L, RN_INDEX, "index out of string");
         if (!writable(L, s) || !rn_charge(L, s->len)) return false;
-        ((unsigned char *)s->data)[i] = (unsigned char)argv[1].as.i;
+        ((unsigned char *)s->data)[i] = low_byte(n);
         rn_string_seal(s);
         if (s->storage) {
             s->storage->hash = s->hash;
@@ -206,9 +301,10 @@ bool rn_str_mutate(RN_METHOD_ARGS) {
     if (name->len && name->data[name->len - 1] == '!')
         return mutate_transform(L, recv, name, argc, argv, block, out);
     bool shift = rn_name_is(name, "<<");
-    if (shift || rn_name_is(name, "concat")) {
+    bool raw = rn_name_is(name, "append_as_bytes");
+    if (shift || raw || rn_name_is(name, "concat")) {
         if (shift && argc != 1) return rn_fail(L, RN_ARGUMENT, "<< expects one argument");
-        if (!writable(L, s) || !mutate_append(L, s, argc, argv)) return false;
+        if (!writable(L, s) || !mutate_append(L, s, argc, argv, raw)) return false;
     } else if (rn_name_is(name, "clear")) {
         if (argc) return rn_fail(L, RN_ARGUMENT, "clear expects no arguments");
         if (!writable(L, s)) return false;

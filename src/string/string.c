@@ -1,8 +1,8 @@
 #include "str.h"
 
-static bool valid_encoding(const String *s) {
+bool rn_str_valid(const String *s) {
     if (s->chars == UINT16_MAX) return true;
-    for (size_t i = 0; i < s->len;) {
+    for (size_t i = rn_u8_ascii_prefix(s->data, s->len); i < s->len;) {
         if ((unsigned char)s->data[i] < 128) { ++i; continue; }
         uint32_t cp;
         i += rn_u8_next(s->data + i, s->len - i, &cp);
@@ -66,7 +66,20 @@ bool rn_string_method(RN_METHOD_ARGS) {
         return false;
     } else if (rn_name_is(name, "empty?")) *out = rn_bool(!s->len);
     else if (!symbol && rn_name_is(name, "bytesize")) *out = rn_int((int64_t)s->len);
-    else if (rn_name_is(name, "freeze")) {
+    else if (!symbol && rn_name_is(name, "sum")) {
+        if (argc > 1) return rn_fail(L, RN_ARGUMENT, "sum expects at most one width");
+        int64_t bits = 16;
+        if (argc && !rn_str_as_long(L, argv[0], &bits)) return false;
+        if (bits < INT32_MIN || bits > INT32_MAX)
+            return rn_fail(L, RN_RANGE, "checksum width outside int range");
+        if (!rn_charge(L, s->len)) return false;
+        /* Objects use 32-bit byte sizes. The full sum fits in 40 bits. */
+        uint64_t total = 0;
+        for (size_t i = 0; i < s->len; ++i) total += (unsigned char)s->data[i];
+        if (bits > 0 && bits < 40) total &= (UINT64_C(1) << bits) - 1;
+        *out = rn_int((int64_t)total);
+        return true;
+    } else if (rn_name_is(name, "freeze")) {
         if (argc) return rn_fail(L, RN_ARGUMENT, "freeze expects no arguments");
         if (!symbol) s->frozen = true;
         *out = recv;
@@ -79,7 +92,7 @@ bool rn_string_method(RN_METHOD_ARGS) {
         if (symbol) *out = recv;
         else {
             if (!rn_charge(L, s->len)) return false;
-            if (!valid_encoding(s)) return rn_fail(L, RN_ARGUMENT, "invalid byte sequence in UTF-8");
+            if (!rn_str_valid(s)) return rn_fail(L, RN_ARGUMENT, "invalid byte sequence in UTF-8");
             *out = rn_symbol(L, s->data, s->len);
             if (out->type != RN_SYMBOL) return false;
             out->as.str->frozen = true;
@@ -99,7 +112,7 @@ bool rn_string_method(RN_METHOD_ARGS) {
         *out = rn_int(cp);
     } else if (!symbol && (rn_name_is(name, "ascii_only?") || rn_name_is(name, "valid_encoding?"))) {
         if (!rn_charge(L, s->len)) return false;
-        *out = rn_bool(name->data[0] == 'a' ? rn_str_ascii(s) : valid_encoding(s));
+        *out = rn_bool(name->data[0] == 'a' ? rn_str_ascii(s) : rn_str_valid(s));
     } else if (rn_name_is(name, "dup") || rn_name_is(name, "clone")) {
         if (symbol) *out = recv;
         else if (!string_copy(L, s, s->frozen && rn_name_is(name, "clone"), out)) return false;

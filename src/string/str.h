@@ -30,6 +30,17 @@ static inline size_t rn_u8_ascii_prefix(const char *data, size_t len) {
 size_t rn_u8_next(const char *data, size_t len, uint32_t *cp);
 size_t rn_u8_count(const char *data, size_t len);
 size_t rn_str_measure(String *s);
+bool rn_str_valid(const String *s);
+
+/* Caller has already normalized the byte index into [0, len]. */
+static inline bool rn_str_boundary(const String *s, size_t pos) {
+    return !pos || pos == s->len || ((unsigned char)s->data[pos] & 0xc0) != 0x80;
+}
+
+bool rn_str_check_boundary(rn_State *L, const String *s, size_t pos);
+bool rn_str_as_long(rn_State *L, Value v, int64_t *n);
+bool rn_str_as_integer(rn_State *L, Value v, Value *n);
+const String *rn_str_as_string(rn_State *L, Value v);
 
 /* The caller still charges for the full byte span. Invalid UTF-8 bytes
  * count individually, so count == len alone never proves ASCII. */

@@ -30,7 +30,9 @@ static bool known(rn_State *L, Value recv, String *key, bool priv)
                     "any? all? sum to_a size")) return true;
     if (rn_isnum(recv) && listed(key, "+ - * / % ** -@ abs round floor ceil truncate step "
                                       "negative? positive? zero? to_f to_i < <= > >=")) return true;
-    if (rn_isstr(recv) && listed(key, "length size empty? to_sym intern dup clone [] upcase downcase succ next"))
+    if (rn_isstr(recv) && listed(key, "length size empty? to_sym intern dup clone [] slice "
+                                      "upcase downcase capitalize swapcase casecmp casecmp? "
+                                      "succ next start_with? end_with? freeze frozen? < > <= >="))
         return true;
     if ((recv.type == RN_ARRAY || recv.type == RN_HASH) &&
         listed(key, "[] []= length empty? fetch fetch_values dig delete clear dup clone "
@@ -42,7 +44,10 @@ static bool known(rn_State *L, Value recv, String *key, bool priv)
     case RN_NIL: return listed(key, "to_i to_f to_a to_h");
     case RN_STRING:
         return listed(key, "+ * % << to_str to_i to_f bytesize bytes chars split strip reverse "
-                           "include? start_with? end_with? sub gsub freeze frozen? next! succ! upto");
+                           "include? index rindex partition rpartition sub gsub next! succ! upto "
+                           "byteindex byterindex bytesplice byteslice append_as_bytes getbyte setbyte "
+                           "sum valid_encoding? ascii_only? ord chr each_byte each_char codepoints "
+                           "delete_prefix delete_prefix! delete_suffix delete_suffix!");
     case RN_SYMBOL: return listed(key, "name id2name");
     case RN_ARRAY: return listed(key, "push << pop shift unshift join sort reverse last to_ary insert fill rotate rotate!");
     case RN_HASH: return listed(key, "keys values key? has_key? each_key each_value to_h to_hash merge "

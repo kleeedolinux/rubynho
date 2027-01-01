@@ -114,6 +114,12 @@ bool rn_str_strip(RN_METHOD_ARGS) {
     if (!left && !right && !chop && !chomp && !prefix && !rn_name_is(name, "delete_suffix"))
         return false;
 
+    const String *arg = NULL;
+    if (!left && !right && !chop && !chomp) {
+        if (argc != 1) return rn_fail(L, RN_ARGUMENT, "expected one argument");
+        arg = rn_str_as_string(L, argv[0]);
+        if (!arg) return false;
+    }
     const String *s = recv.as.str;
     size_t begin = 0, end = s->len;
     if (!rn_charge(L, s->len)) return false;
@@ -129,14 +135,15 @@ bool rn_str_strip(RN_METHOD_ARGS) {
             *out = recv;
             return true;
         }
-        if (argc && argv[0].type != RN_STRING)
-            return rn_fail(L, RN_TYPE, "expected a String");
-        const String *arg = argc ? argv[0].as.str : NULL;
         if (chomp) {
-            end = chomped(s->data, end, arg);
+            if (argc && argv[0].type != RN_STRING)
+                return rn_fail(L, RN_TYPE, "expected a String");
+            end = chomped(s->data, end, argc ? argv[0].as.str : NULL);
         } else if (arg->len <= end) {
             size_t pos = prefix ? 0 : end - arg->len;
-            if (!memcmp(s->data + pos, arg->data, arg->len)) {
+            bool boundary = prefix ? rn_str_boundary(s, arg->len) || rn_str_valid(arg)
+                                   : rn_str_valid(arg);
+            if (boundary && !memcmp(s->data + pos, arg->data, arg->len)) {
                 if (prefix) begin = arg->len;
                 else end -= arg->len;
             }

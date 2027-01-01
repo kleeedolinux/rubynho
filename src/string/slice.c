@@ -1,4 +1,41 @@
 #include "str.h"
+#include "object/object.h"
+
+/* Coercion may run arbitrary Ruby. Do it before borrowing spans or checking
+ * lengths. Consume a converted value before the next callback, or root it. */
+static bool implicit_conversion(rn_State *L, Value v, const char *hook, Value *result) {
+    if (v.type == RN_OBJECT || v.type == RN_CLASS) {
+        String *key = rn_string(L, hook, strlen(hook));
+        if (!key) return false;
+        Class *owner;
+        Value method;
+        if (obj_lookup(L, v, key, &owner, &method) && rn_truthy(method))
+            return obj_invoke(L, v, owner, method, 0, NULL, rn_nil(), result);
+        if (L->status != RN_OK) return false;
+    }
+    return rn_fail(L, RN_TYPE, "expected a value supporting %s", hook);
+}
+
+const String *rn_str_as_string(rn_State *L, Value v) {
+    if (v.type != RN_STRING && !implicit_conversion(L, v, "to_str", &v)) return NULL;
+    if (v.type == RN_STRING) return v.as.str;
+    rn_fail(L, RN_TYPE, "to_str must return a String");
+    return NULL;
+}
+
+bool rn_str_as_integer(rn_State *L, Value v, Value *n) {
+    if (v.type != RN_INTEGER && v.type != RN_BIGINT &&
+        !implicit_conversion(L, v, "to_int", &v)) return false;
+    if (v.type != RN_INTEGER && v.type != RN_BIGINT)
+        return rn_fail(L, RN_TYPE, "to_int must return an Integer");
+    *n = v;
+    return true;
+}
+
+bool rn_str_check_boundary(rn_State *L, const String *s, size_t pos) {
+    return rn_str_boundary(s, pos) ||
+           rn_fail(L, RN_INDEX, "offset %zu does not land on character boundary", pos);
+}
 
 static bool slice_index(rn_State *L, Value v, int64_t *index) {
     if (v.type == RN_INTEGER) {
@@ -11,6 +48,11 @@ static bool slice_index(rn_State *L, Value v, int64_t *index) {
         return rn_fail(L, RN_TYPE, "expected integer string index");
     }
     return true;
+}
+
+bool rn_str_as_long(rn_State *L, Value v, int64_t *n) {
+    if (v.type != RN_FLOAT && !rn_str_as_integer(L, v, &v)) return false;
+    return slice_index(L, v, n);
 }
 
 /* Replace and insert use character positions. Return byte offsets to the
@@ -59,11 +101,7 @@ static bool substring(rn_State *L, const String *s, const String *key, Value *ou
     if (key->len > s->len) return true;
     if (!rn_charge(L, key->len)) return false;
     /* A partial character from byteslice is not a character match. */
-    for (size_t i = 0; i < key->len;) {
-        uint32_t cp;
-        i += rn_u8_next(key->data + i, key->len - i, &cp);
-        if (cp == UINT32_MAX) return true;
-    }
+    if (!rn_str_valid(key)) return true;
     const char *hit = rn_str_find(L, s->data, s->len, key->data, key->len);
     if (hit) *out = rn_str(L, hit, key->len);
     return L->status == RN_OK;
@@ -98,8 +136,8 @@ bool rn_str_slice(RN_METHOD_ARGS) {
         if (range->start.type != RN_NIL && !slice_index(L, range->start, &start)) return false;
         if (range->end.type != RN_NIL && !slice_index(L, range->end, &end)) return false;
     } else {
-        if (!slice_index(L, argv[0], &start)) return false;
-        if (argc == 2 && !slice_index(L, argv[1], &count)) return false;
+        if (!rn_str_as_long(L, argv[0], &start)) return false;
+        if (argc == 2 && !rn_str_as_long(L, argv[1], &count)) return false;
         if (count < 0) return true;
     }
 
