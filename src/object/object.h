@@ -3,6 +3,7 @@
 
 #include "internal.h"
 
+bool obj_mixin(rn_State *L, Class *owner, Class *mod);
 bool obj_module_method(RN_METHOD_ARGS);
 bool obj_const_find_local(rn_State *L, Class *owner, String *name, Value *out);
 bool obj_ivar_method(RN_METHOD_ARGS);

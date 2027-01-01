@@ -32,14 +32,12 @@ static bool init_modules(rn_State *L)
     if (!math) return false;
     kernel->module = enumerable->module = math->module = true;
 
-    String *include = rn_string(L, "include", 7);
-    if (!include) return false;
+    /* Before any guest code runs there can be no included hooks. Calling
+     * the Ruby entry point here would link the VM into state-only hosts. */
     Class *targets[] = {L->object_class, L->classes[RN_ARRAY], L->classes[RN_HASH],
                         L->classes[RN_RANGE_VALUE], L->enumerator_class};
     for (size_t i = 0; i < sizeof(targets) / sizeof(*targets); ++i) {
-        Value arg = rn_obj(RN_CLASS, i == 0 ? kernel : enumerable), ignored;
-        if (!obj_module_method(L, rn_obj(RN_CLASS, targets[i]), include, 1,
-                               &arg, rn_nil(), &ignored)) return false;
+        if (!obj_mixin(L, targets[i], i == 0 ? kernel : enumerable)) return false;
     }
 
     Class *real = L->classes[RN_FLOAT];

@@ -27,6 +27,9 @@ int main(void)
     rn_State *L = rn_open();
     assert(L && rn_eval(L, setup) == RN_OK);
     rn_gc(L);
+    yes(L, "Object.include?(Kernel) && Array.include?(Enumerable) && "
+           "Hash.include?(Enumerable) && Range.include?(Enumerable) && "
+           "Enumerator.include?(Enumerable)");
     yes(L, "First.new.n + Second.new.n == 42");
     yes(L, "First.superclass == Base");
     yes(L, "First.included_modules[1] == Extra");

@@ -63,7 +63,7 @@ static bool insert_chain(rn_State *L, Class *host, Class *mod, Edit **edits)
     return true;
 }
 
-static bool mixin(rn_State *L, Class *owner, Class *mod)
+bool obj_mixin(rn_State *L, Class *owner, Class *mod)
 {
     Edit *edits = NULL;
     bool ok = insert_chain(L, owner, mod, &edits);
@@ -130,7 +130,7 @@ bool obj_module_method(RN_METHOD_ARGS)
             if (!module_arg(argv[i])) return rn_fail(L, RN_TYPE, "expected a module");
         for (int i = argc; i > 0; --i) {
             Value mod = argv[i - 1];
-            if (!mixin(L, owner, mod.as.klass) || !notify_included(L, mod, owner))
+            if (!obj_mixin(L, owner, mod.as.klass) || !notify_included(L, mod, owner))
                 return false;
         }
         *out = rn_obj(RN_CLASS, owner);
