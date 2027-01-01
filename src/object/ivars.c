@@ -1,4 +1,5 @@
 #include "object.h"
+#include "shapes.h"
 #include "../lex/lex.h"
 
 static Hash **ivar_slot(Value recv)
@@ -16,7 +17,9 @@ static bool ivars_lookup(Hash **slot, String *name, Value *out)
 bool rn_get_ivar(rn_State *L, Value recv, String *name, Value *out)
 {
     if (name->len >= 64 && !rn_charge(L, name->len / 64)) return false;
-    if (!ivars_lookup(ivar_slot(recv), name, out)) *out = rn_nil();
+    Value *existing = rn_shape_slot(L, recv, name);
+    if (existing) *out = *existing;
+    else if (!ivars_lookup(ivar_slot(recv), name, out)) *out = rn_nil();
     return true;
 }
 
@@ -25,11 +28,20 @@ bool rn_set_ivar(rn_State *L, Value recv, String *name, Value value)
     if (name->len >= 64 && !rn_charge(L, name->len / 64)) return false;
     Hash **slot = ivar_slot(recv);
     if (!slot) return rn_fail(L, RN_TYPE, "cannot set instance variables on this receiver");
+    Value *existing = rn_shape_slot(L, recv, name);
+    if (existing) {
+        *existing = value;
+        return true;
+    }
     if (!*slot) {
         *slot = rn_hash(L);
         if (!*slot) return false;
     }
-    return rn_hash_set(L, *slot, rn_obj(RN_SYMBOL, name), value);
+    size_t before = (*slot)->len;
+    if (!rn_hash_set(L, *slot, rn_obj(RN_SYMBOL, name), value)) return false;
+    if (recv.type == RN_OBJECT && (*slot)->len != before)
+        rn_shape_append(L, recv.as.instance);
+    return true;
 }
 
 /* Reflection must accept exactly the same identifiers as source code. */
@@ -74,15 +86,13 @@ bool obj_ivar_method(RN_METHOD_ARGS)
     if (!check_name(L, argv[0])) return false;
     String *ivar = argv[0].as.str;
     if (set) {
-        if (argv[0].type == RN_STRING) {
-            ivar = rn_string(L, ivar->data, ivar->len);
-            if (!ivar) return false;
-        }
+        /* rn_hash_set snapshots a mutable key on first insertion. */
         if (!rn_set_ivar(L, recv, ivar, argv[1])) return false;
         *out = argv[1];
     } else if (defined) {
         Value ignored;
-        *out = rn_bool(ivars_lookup(ivar_slot(recv), ivar, &ignored));
+        *out = rn_bool(rn_shape_slot(L, recv, ivar) ||
+                       ivars_lookup(ivar_slot(recv), ivar, &ignored));
     } else {
         return rn_get_ivar(L, recv, ivar, out);
     }
