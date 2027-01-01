@@ -58,9 +58,10 @@ watchdog: $(LIB) tests/watchdog.c
 	@mkdir -p $(BUILD)/tests
 	$(CC) $(INCLUDES) $(CPPFLAGS) $(CFLAGS) $(WARN) -pthread tests/watchdog.c $(LIB) $(LDFLAGS) $(LDLIBS) -o $(BUILD)/tests/watchdog
 	$(BUILD)/tests/watchdog
+TINY_FLAGS = -Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256
 .PHONY: tiny
 tiny:
-	$(MAKE) BUILD=build/tiny CFLAGS="-Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256" all example
+	$(MAKE) BUILD=build/tiny CFLAGS="$(TINY_FLAGS)" all example
 SANFLAGS = -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
 sanitize:
 	$(MAKE) BUILD=build/sanitize CFLAGS="$(SANFLAGS)" LDFLAGS="-fsanitize=address,undefined" test
@@ -96,9 +97,9 @@ test-worker: worker
 # developer's regular binaries or mix their objects with a size build.
 STRIP ?= strip
 .PHONY: sizes
-sizes:
+sizes: size-minimal
 	$(MAKE) BUILD=$(BUILD)/sizes/default CFLAGS="-Os" all $(BUILD)/sizes/default/embed
-	$(MAKE) BUILD=$(BUILD)/sizes/tiny CFLAGS="-Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256" all $(BUILD)/sizes/tiny/embed
+	$(MAKE) BUILD=$(BUILD)/sizes/tiny CFLAGS="$(TINY_FLAGS)" all $(BUILD)/sizes/tiny/embed
 	@set -e; for dir in $(BUILD)/sizes/default $(BUILD)/sizes/tiny; do \
 		for name in rubynho embed; do \
 			$(STRIP) -o "$$dir/$$name.stripped" "$$dir/$$name"; \
@@ -107,3 +108,42 @@ sizes:
 		test "$$("$$dir/embed.stripped")" = 42; \
 		wc -c "$$dir/rubynho" "$$dir/rubynho.stripped" "$$dir/embed" "$$dir/embed.stripped" "$$dir/librubynho.a"; \
 	done
+
+# Compare the same minimal host and archive under two linker policies.
+# Override DEAD_STRIP for a cross-linker. LTO is a separate, optional build.
+ifeq ($(shell uname -s),Darwin)
+DEAD_STRIP ?= -Wl,-dead_strip
+else
+DEAD_STRIP ?= -Wl,--gc-sections
+endif
+MINIMAL_FLAGS = $(TINY_FLAGS) -ffunction-sections -fdata-sections
+.PHONY: size-minimal size-lto measure-minimal
+size-minimal:
+	$(MAKE) BUILD=$(BUILD)/sizes/minimal CFLAGS="$(MINIMAL_FLAGS)" measure-minimal
+size-lto:
+	$(MAKE) BUILD=$(BUILD)/sizes/lto CFLAGS="$(MINIMAL_FLAGS) -flto" LDFLAGS="$(LDFLAGS) -Os -flto" measure-minimal
+measure-minimal: $(BUILD)/examples/minimal.o $(BUILD)/examples/precompiled.o $(LIB)
+	@set -e; for host in minimal precompiled; do \
+		$(CC) $(LDFLAGS) -o $(BUILD)/$$host $(BUILD)/examples/$$host.o $(LIB) $(LDLIBS); \
+		$(CC) $(LDFLAGS) $(DEAD_STRIP) -o $(BUILD)/$$host.dead $(BUILD)/examples/$$host.o $(LIB) $(LDLIBS); \
+	done
+	@set -e; for exe in $(BUILD)/minimal $(BUILD)/minimal.dead $(BUILD)/precompiled $(BUILD)/precompiled.dead; do \
+		$(STRIP) -o "$$exe.stripped" "$$exe"; \
+		"$$exe"; "$$exe.stripped"; \
+		wc -c "$$exe" "$$exe.stripped"; \
+	done
+-include $(BUILD)/examples/minimal.d
+
+# Compile a trusted image with this build's CLI and link its bytes into a
+# separate host. A unique temporary path respects --compile's no-clobber rule.
+$(BUILD)/program.inc: $(CLI) Makefile
+	@set -e; dir=$$(mktemp -d "$(BUILD)/image.XXXXXXXX"); \
+		trap '$(RM) "$$dir/program.rnb" "$$dir/data" "$$dir/program.inc"; rmdir "$$dir"' EXIT; \
+		$(CLI) --compile "$$dir/program.rnb" -e '6 * 7'; \
+		od -An -v -tu1 "$$dir/program.rnb" > "$$dir/data"; \
+		awk '{for(i=1;i<=NF;i++) printf "%s,", $$i; print ""}' "$$dir/data" > "$$dir/program.inc"; \
+		mv "$$dir/program.inc" "$@"
+$(BUILD)/examples/precompiled.o: examples/precompiled.c $(BUILD)/program.inc
+	@mkdir -p $(@D)
+	$(CC) $(INCLUDES) -I$(BUILD) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
+-include $(BUILD)/examples/precompiled.d
