@@ -1,0 +1,227 @@
+#include "vm.h"
+#include "../numeric/small.h"
+
+static inline bool rn_vm_binary(rn_State *L, Op op, Value a, Value b, Value *out)
+{
+    if (a.type == RN_INTEGER && b.type == RN_INTEGER &&
+        num_small(op, a.as.i, b.as.i, out))
+        return true;
+    return rn_binary(L, op, a, b, out);
+}
+
+/* A local followed by another local or a literal and an integer operation
+ * can run without building the intermediate operand pair. Fall back at the
+ * first load on overflow or a type mismatch, before committing any state. */
+static inline bool integer_pair(const Function *fn, const Value *locals,
+                                size_t pc, Value *value)
+{
+    Insn right = fn->code[pc];
+    Value rhs;
+    if (right.op == OP_CONST && right.a < fn->const_count)
+        rhs = fn->constants[right.a];
+    else if (right.op == OP_GET_LOCAL && !right.b && right.a < fn->locals)
+        rhs = locals[right.a];
+    else return false;
+    return rhs.type == RN_INTEGER && !fn->code[pc+1].flags &&
+           num_small((Op)fn->code[pc+1].op, value->as.i, rhs.as.i, value);
+}
+
+/* Locals live at stable addresses. Only a lexical reference crosses an
+ * environment boundary. The compiler places every captured scope on heap. */
+static Value *local_slot(Frame *f, Value *locals, Insn ins)
+{
+    if (!ins.b) return ins.a < f->fn->locals ? &locals[ins.a] : NULL;
+    Env *env = rn_vm_parent(f);
+    for (unsigned depth = 1; depth < ins.b && env; ++depth)
+        env = env->parent;
+    return env && ins.a < env->count ? &env->values[ins.a] : NULL;
+}
+
+/* Every operand is visible to GC while executing a slow path. Stack storage
+ * is fixed for the lifetime of a state, including calls back into the VM. */
+bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
+{
+    Function *fn = f->fn;
+    Value *stack = L->stack;
+    VMHandlers handlers;
+    handlers.count = 0;
+    size_t pc = 0;
+    if (!fn->code || (fn->const_count && !fn->constants)) return rn_vm_bad(L);
+
+    for (;;) {
+        if (pc >= fn->count || L->top < f->base || L->top > RN_STACK_MAX)
+            return rn_vm_bad(L);
+        const Insn ins = fn->code[pc++];
+        f->line = ins.line;
+        if (!rn_tick(L)) return false;
+        if (L->stats.memory_used >= L->gc_threshold) rn_safepoint(L);
+
+        const size_t top = L->top;
+        const size_t available = top - f->base;
+        Value result;
+        switch (ins.op) {
+        case OP_NIL: result = rn_nil(); goto push;
+        case OP_FALSE: result = rn_bool(false); goto push;
+        case OP_TRUE: result = rn_bool(true); goto push;
+        case OP_SELF: result = f->self; goto push;
+        case OP_GET_BLOCK: result = f->block; goto push;
+        case OP_CONST:
+            if (ins.a >= fn->const_count) return rn_vm_bad(L);
+            result = fn->constants[ins.a];
+            if (result.type == RN_STRING) {
+                String *s = result.as.str;
+                if (!s) return rn_vm_bad(L);
+                if (s->len >= 64 && !rn_charge(L, s->len / 64)) return false;
+                String *copy = rn_string_new(L, s->len);
+                if (!copy) return false;
+                memcpy(copy->data, s->data, s->len);
+                copy->hash = s->hash;
+                result = rn_obj(RN_STRING, copy);
+            }
+            goto push;
+        case OP_POP:
+            if (!available) return rn_vm_bad(L);
+            --L->top;
+            continue;
+        case OP_DUP:
+            if (!available) return rn_vm_bad(L);
+            result = stack[top - 1];
+            goto push;
+        case OP_DUP_N:
+            if (!ins.a || ins.a > available) return rn_vm_bad(L);
+            if (ins.a > RN_STACK_MAX - top)
+                return rn_fail(L, RN_LIMIT, "VM stack overflow");
+            memcpy(&stack[top], &stack[top - ins.a], ins.a * sizeof(Value));
+            L->top += ins.a;
+            continue;
+        case OP_SWAP:
+            if (available < 2) return rn_vm_bad(L);
+            result = stack[top - 1];
+            stack[top - 1] = stack[top - 2];
+            stack[top - 2] = result;
+            continue;
+        case OP_GET_LOCAL: case OP_SET_LOCAL: {
+            Value *slot = local_slot(f, locals, ins);
+            if (!slot) return rn_vm_bad(L);
+            if (ins.op == OP_GET_LOCAL) {
+                result = *slot;
+                /* Keep the same stack and instruction limits as dispatching
+                 * each opcode separately, including at quota boundaries. */
+                if (result.type == RN_INTEGER && fn->count - pc >= 2 &&
+                    top <= RN_STACK_MAX - 2 && L->remaining >= 2 &&
+                    integer_pair(fn, locals, pc, &result)) {
+                    if (!rn_tick(L) || !rn_tick(L)) return false;
+                    pc += 2;
+                }
+                goto push;
+            }
+            if (!available) return rn_vm_bad(L);
+            *slot = stack[top - 1];
+            if (pc < fn->count && fn->code[pc].op == OP_POP && L->remaining) {
+                if (!rn_tick(L)) return false;
+                --L->top;
+                ++pc;
+            }
+            continue;
+        }
+        case OP_GET_GLOBAL: case OP_SET_GLOBAL:
+        case OP_GET_IVAR: case OP_SET_IVAR:
+        case OP_GET_CONST: case OP_SET_CONST: case OP_GET_SCOPED_CONST:
+        case OP_DEF: case OP_CLASS:
+            if (!rn_vm_variable(L, f, ins)) goto failed;
+            continue;
+        case OP_NEG: case OP_NOT: case OP_BNOT:
+            if (!available) return rn_vm_bad(L);
+            if (!rn_unary(L, (Op)ins.op, stack[top - 1], &result)) goto failed;
+            stack[top - 1] = result;
+            continue;
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD: case OP_POW:
+        case OP_EQ: case OP_NE: case OP_LT: case OP_LE: case OP_GT: case OP_GE:
+        case OP_CMP: case OP_CASE_EQ: case OP_AND: case OP_OR: case OP_XOR:
+        case OP_SHL: case OP_SHR:
+            if (available < 2) return rn_vm_bad(L);
+            if (ins.op == OP_CASE_EQ && (ins.flags & 1) && stack[top - 2].type != RN_CLASS) {
+                rn_fail(L, RN_TYPE, "class or module required for rescue clause");
+                goto failed;
+            }
+            if (!rn_vm_binary(L, (Op)ins.op, stack[top - 2], stack[top - 1], &result))
+                goto failed;
+            stack[top - 2] = result;
+            L->top = top - 1;
+            continue;
+        case OP_MARK_STACK:
+            if (ins.a >= fn->locals) return rn_vm_bad(L);
+            locals[ins.a] = rn_int((int64_t)available);
+            continue;
+        case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE: case OP_JUMP_ARG_GIVEN: {
+            if (ins.a >= fn->count) return rn_vm_bad(L);
+            if (ins.op == OP_JUMP_ARG_GIVEN) {
+                if (given <= ins.b) continue;
+            } else if (ins.op != OP_JUMP) {
+                if (!available) return rn_vm_bad(L);
+                if (rn_truthy(stack[--L->top]) != (ins.op == OP_JUMP_TRUE)) continue;
+            }
+            if (ins.op == OP_JUMP && ins.b) {
+                /* A loop exit discards unfinished expressions, preserving
+                 * the break value above the loop's original operands. */
+                if (ins.b > fn->locals) return rn_vm_bad(L);
+                Value mark = locals[ins.b - 1];
+                bool keep = (ins.flags & 2) != 0;
+                if (mark.type != RN_INTEGER || mark.as.i < 0 ||
+                    (uint64_t)mark.as.i + keep > available) return rn_vm_bad(L);
+                L->top = f->base + (size_t)mark.as.i;
+                if (keep) stack[L->top++] = stack[top - 1];
+            }
+            const size_t tail = pc - 1;
+            pc = ins.a;
+            if (ins.op == OP_JUMP && !ins.b && pc < tail && L->config.jit) {
+                /* On guard failure resume at the loop header, including
+                 * any iterations already committed by the compiled loop. */
+                size_t next = pc;
+                if (rn_jit_loop(L, fn, pc, tail, locals, fn->locals, &next))
+                    pc = next;
+                if (L->status != RN_OK) goto failed;
+            }
+            if (handlers.count) rn_vm_unwind_jump(&handlers, pc);
+            continue;
+        }
+        case OP_ARRAY: case OP_HASH: case OP_RANGE:
+            if (!rn_vm_literal(L, f, ins)) goto failed;
+            continue;
+        case OP_CLOSURE:
+            if (ins.a >= fn->const_count || fn->constants[ins.a].type != RN_FUNCTION)
+                return rn_vm_bad(L);
+            if (!rn_vm_closure(L, f, fn->constants[ins.a].as.fn, &result)) goto failed;
+            goto push;
+        case OP_SEND: case OP_SEND_BLOCK: case OP_YIELD: case OP_SUPER:
+            if (!rn_vm_call(L, f, ins, (int)fn->arity, locals)) goto failed;
+            continue;
+        case OP_TRY:
+            if (!rn_vm_try(L, &handlers, pc, ins.a)) return false;
+            continue;
+        case OP_END_TRY:
+            if (ins.flags & 1) {
+                if (!rn_vm_resume_unwind(L)) goto failed;
+            } else if (!rn_vm_end_try(L, &handlers)) return false;
+            continue;
+        case OP_RETURN: case OP_NEXT: case OP_BREAK:
+            if (!available) return rn_vm_bad(L);
+            if ((ins.op == OP_RETURN && (ins.flags & 1)) ||
+                (ins.op == OP_BREAK && fn->block))
+                return rn_vm_unwind(L, f, ins, stack[top - 1]);
+            *out = stack[top - 1];
+            return true;
+        default:
+            return rn_vm_bad(L);
+        }
+
+    push:
+        if (top == RN_STACK_MAX) return rn_fail(L, RN_LIMIT, "VM stack overflow");
+        stack[top] = result;
+        L->top = top + 1;
+        continue;
+
+    failed:
+        if (!rn_vm_rescue(L, &handlers, &pc)) return false;
+    }
+}
