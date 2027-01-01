@@ -173,6 +173,14 @@ Set `cfg.userdata` before opening the state and read it with `rn_userdata(L)`
 from native functions to access a host-owned context. The host manages its
 lifetime. The VM never frees this pointer.
 
+For an individual object, use [typed userdata](userdata.md). The VM owns
+its storage and invokes the descriptor's optional finalizer once. The C++
+example builds with `make userdata`.
+
+To distribute compiled scripts, [dump a function](bytecode.md) with
+`rn_dump`, load it with `rn_loadbytecode` in a compatible state and execute
+it with `rn_pcall`. Only load bytes from a trusted producer.
+
 Check boolean operations for `false` and status-returning operations against
 `RN_OK`. A failed load or evaluation preserves the original stack height.
 A negative argument count or too few stack slots gives `RN_API` and leaves
@@ -192,8 +200,10 @@ Start with `rn_Config cfg = rn_default_config();`, adjust the fields and pass
 instruction units, 1 MiB of output and 96 nested calls. Zero selects the
 default for each limit. Instruction and output budgets reset on the outermost
 protected call. Nested calls share the remaining budget. The VM collects
-garbage at safe points. `rn_gc(L)` requests collection. Stack values and globals
-keep objects reachable.
+garbage at safe points. `rn_gc(L)` completes a full collection synchronously.
+Set `cfg.gc_step` for automatic [incremental collection](gc.md) or call
+`rn_gcstep(L, work)` from the host. Stack values, globals and registry
+references keep objects reachable.
 
 A second thread may request cancellation with `rn_interrupt(L, true)`.
 The next budget check stops execution with `RN_LIMIT`. Pass `false` to

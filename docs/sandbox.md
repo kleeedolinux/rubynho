@@ -14,6 +14,12 @@ code in that state. A guest can invoke registered functions by name, including
 via dynamic dispatch. Validate argument types, sizes, permissions and rates
 inside the callback. Keep secrets out of Ruby values and diagnostics.
 
+Accept [serialized bytecode](bytecode.md) only from your own trusted build
+pipeline. The format verifier and checksum help catch malformed images.
+Neither authenticates a producer. Do not expose loading, dumping, native
+registration or raw [userdata](userdata.md) pointers to guests. A finalizer
+runs with host privileges and must never call back into its state.
+
 Use a fresh state for each independent security principal. A successful or
 failed evaluation may change existing objects, classes and globals. Protected
 calls restore the caller's stack and report errors. They do not roll back
@@ -73,7 +79,8 @@ security audit.
 
 ## Collector
 
-The state uses a stop-the-world, non-moving mark-and-sweep collector. It marks
+The non-moving mark-and-sweep collector supports full collections by
+default and [incremental steps](gc.md) when requested. It marks
 the stack, active frames, constants, object graph, closure environments,
 pending exceptions and host references. The mark worklist uses links inside
 object headers. Neither recursive traversal nor an extra heap allocation is
@@ -82,7 +89,7 @@ native code pages. Weak method cache entries are flushed before marking.
 
 Automatic collection runs at safe points. The next threshold depends on
 the live allocation count in bytes and remaining quota. To reduce allocator
-traffic, an automatic collection can retain storage from small arrays with
+traffic, a full automatic collection can retain storage from small arrays with
 matching inline capacities until the next collection. The cache is limited
 to 64 KiB, one thirty-second of the memory quota and a fraction of the
 next growth allowance, whichever is smallest. The VM counts all retained
@@ -90,8 +97,7 @@ bytes against the quota and zeroes each cell before reuse. It releases
 unused cells before reporting quota exhaustion, at the next collection
 or when the state closes. Calling `rn_gc` explicitly leaves no spare cells.
 
-Collection cost
-scales with the live graph and the number of allocated objects. There is no
+Collection cost scales with the live graph and the number of allocated objects. There is no
 hard pause-time bound. `make stress` runs the suite under ASan and UBSan
 with native code disabled and requests a collection at the first safe point
 after every object allocation.
