@@ -3,7 +3,7 @@ AR ?= ar
 BUILD ?= build
 CFLAGS ?= -O3
 WARN = -std=c11 -Wall -Wextra -Wpedantic
-CPPFLAGS += -Iinclude -Isrc
+INCLUDES = -Iinclude -Isrc
 LDLIBS += -lm
 
 SOURCES := $(sort $(wildcard src/*/*.c))
@@ -16,7 +16,7 @@ EMBED := $(BUILD)/embed
 all: $(CLI) $(LIB)
 $(BUILD)/%.o: %.c
 	@mkdir -p $(@D)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
+	$(CC) $(INCLUDES) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
 $(LIB): $(OBJECTS) Makefile
 	$(RM) $@.tmp
 	$(AR) rcs $@.tmp $(OBJECTS)
@@ -27,8 +27,11 @@ $(BUILD)/tests/%: $(BUILD)/tests/%.o $(LIB)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 $(EMBED): $(BUILD)/examples/embed.o $(LIB)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-example: $(EMBED)
+$(BUILD)/sandbox: $(BUILD)/examples/sandbox.o $(LIB)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+example: $(EMBED) $(BUILD)/sandbox
 	$(EMBED)
+	$(BUILD)/sandbox
 unit: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; "$$t"; done
 test check: all unit example
@@ -38,6 +41,9 @@ compat: all
 	sh tests/compat/run.sh $(CLI) --strict
 bench: all
 	sh bench/run.sh $(CLI)
+.PHONY: tiny
+tiny:
+	$(MAKE) BUILD=build/tiny CFLAGS="-Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256" all example
 SANFLAGS = -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
 sanitize:
 	$(MAKE) BUILD=build/sanitize CFLAGS="$(SANFLAGS)" LDFLAGS="-fsanitize=address,undefined" test
@@ -48,10 +54,10 @@ stress:
 .PHONY: amalgamation
 amalgamation:
 	python3 tools/amalgamate.py $(BUILD)/dist
-	$(CC) $(WARN) $(CFLAGS) -I$(BUILD)/dist -DRN_NO_NATIVE_JIT $(BUILD)/dist/rubynho.c examples/embed.c $(LDFLAGS) $(LDLIBS) -o $(BUILD)/dist/embed
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -I$(BUILD)/dist -DRN_NO_NATIVE_JIT $(BUILD)/dist/rubynho.c examples/embed.c $(LDFLAGS) $(LDLIBS) -o $(BUILD)/dist/embed
 	$(BUILD)/dist/embed
 clean:
-	$(RM) -r $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist
-	$(RM) $(CLI) $(LIB) $(EMBED)
+	$(RM) -r $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist $(BUILD)/tiny
+	$(RM) $(CLI) $(LIB) $(EMBED) $(BUILD)/sandbox
 .SECONDARY:
--include $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(addsuffix .d,$(TESTS))
+-include $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(BUILD)/examples/sandbox.d $(addsuffix .d,$(TESTS))

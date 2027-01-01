@@ -22,3 +22,7 @@ jobs:
       - run: make CC=clang ${{ matrix.target }}
         env:
           UBSAN_OPTIONS: halt_on_error=1
+      - if: matrix.target == 'test'
+        run: make CC=clang tiny amalgamation
+      - if: matrix.target == 'sanitize' && matrix.os == 'ubuntu-latest'
+        run: make CC=clang stress
