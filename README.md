@@ -4,7 +4,7 @@ Rubynho is an embeddable Ruby runtime written in C11. It has its own lexer,
 compiler, bytecode VM, garbage collector and loop JIT. The library builds
 without Ruby, mruby, Lua, LLVM or a package manager.
 
-**0.3.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
+**0.4.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
 library deliberately leaves host I/O and process control to the embedder.
 
 ## Run Ruby
@@ -161,15 +161,28 @@ selected Enumerable methods. The compiler distinguishes `f({x: 1})` from
 Ruby 4 examples include leading logical operators, `rfind`, string strip
 selectors, `Math.log1p` and `Math.expm1`.
 
-The [compatibility suite](tests/compat/README.md) checks 110 selected scripts
+[Pattern matching](docs/patterns.md) supports nested arrays and hashes,
+middle splats, find patterns, pinned expressions, guards and custom objects
+that implement `deconstruct` or `deconstruct_keys`.
+
+```ruby
+event = {id: 7, path: [3, 8, 13, 21], team: "red"}
+event => {id:, path: [start, *middle, finish], **extra}
+puts id, middle.sum, extra[:team]
+# 7
+# 21
+# red
+```
+
+The [compatibility suite](tests/compat/README.md) checks 140 selected scripts
 against outputs verified with CRuby 4.0.10. This is a regression suite.
 It does not establish full Ruby 4 conformance. `RUBY_ENGINE` reports
 `rubynho`, `RUBY_ENGINE_VERSION` reports the runtime release, and
 `RUBY_VERSION` describes the language target.
 
-Known gaps include regular expressions, complete Unicode handling, advanced
-pattern matching and reflection. Some argument forwarding, exception and
-Enumerator behavior also differs. The standard library, gems and the CRuby
+Known gaps include regular expressions, complete Unicode handling, quoted
+pattern labels and reflection. Some argument forwarding, exception,
+pattern deconstruction and Enumerator behavior also differs. The standard library, gems and the CRuby
 extension ABI are unavailable. There is no native extension loader or guest
 `require`.
 
@@ -184,6 +197,7 @@ extension ABI are unavailable. There is no native extension loader or guest
 | `make bench-pauses` | Measure the longest collector call and total collection time |
 | `make watchdog` | POSIX thread cancellation and VM recovery |
 | `RUBY4=/path/to/ruby make compat` | Recheck expected outputs using an installed Ruby 4 interpreter |
+| `RUBY4=/path/to/ruby python3 tests/compat/patterns.py` | Compare 2,000 generated patterns in two execution modes |
 | `RN_COMPAT_NATIVE=1 make compat` | Compare native-enabled execution with the interpreter |
 | `NATIVE=1 make bench` | Compare all execution modes and an optional mruby executable |
 | `BASELINE=/path/to/old/rubynho make bench` | Alternate two builds on the same inputs with default JIT settings |
@@ -193,20 +207,19 @@ to supply a reference executable. Results depend strongly on the workload.
 
 ### Measured on macOS arm64
 
-In [21 paired trials per build](bench/README.md#paired-measurements-for-030)
-against 0.2.0, the division loop took **24.2% less time**, alternating
-method calls took **8.2% less** and strings took **7.3% less**. Arrays took
-5.7% longer and the eight-field sprite took 2.0% longer. Results include
-process startup and may vary on other systems.
+In [21 paired trials per build](bench/README.md#paired-measurements-for-040)
+against 0.3.0, the array loop took **45.1% less time** and the eight-field
+sprite took **24.3% less**. Division took 4.2% longer. All 11 workloads
+preserved their checksums and instruction counts. These timings include
+process startup and vary with system load.
 
-In the [collector benchmark](bench/README.md#scheduling-and-pauses), the
-median longest call fell from **978 µs to 68 µs** with incremental steps.
-Total collector time rose from 978 µs to 1,118 µs per cycle. A fresh state
-used 47,217 tracked bytes. The compact build completed the 100,000-array
-workload under a 32 KiB VM limit, peaking at 28,524 tracked bytes. These
-counts exclude host and OS overhead.
+A fresh state used 47,419 tracked bytes. The compact build completed the
+100,000-array workload under a 32 KiB VM limit, peaking at 28,726 tracked
+bytes. The counts exclude host and OS overhead. Use
+[`make bench-pauses`](bench/README.md#scheduling-and-pauses) to measure the
+longest collector call and total collection time on the target machine.
 
 The earlier [mruby 3.4.0 comparison](bench/README.md#sample-measurements-for-010)
 used Rubynho 0.1.0. That build ran integer and branch loops faster than
 mruby. mruby was faster on recursion, dispatch, arrays, allocation and
-strings. The 0.3.0 results above compare Rubynho versions only.
+strings. The 0.4.0 results above compare Rubynho versions only.
