@@ -43,6 +43,15 @@ the host budget check passes. A change of type, an out-of-range index or
 an overflowing operation returns control to the interpreter at the start
 of that iteration.
 
+The portable evaluator fuses counted loops that access a single element
+per iteration. The index can be the counter, a masked counter, or a
+remainder with a positive divisor. For example, `sum += a[i % 3]` and
+`a[i] += 1` can use this path. The loop bound, stride and mask must stay
+fixed. A read and a later write through the same index share a bounds
+and type check. Each iteration still checks for interruption and charges
+its full bytecode cost before writing. Other supported array traces use
+the general evaluator.
+
 The interpreter and JIT share a check for built-in array access. Each
 trace entry requires a cached lookup showing no Ruby override, a check
 for registered C overrides, and sufficient call depth. Collection and

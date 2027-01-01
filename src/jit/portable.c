@@ -229,10 +229,98 @@ size_t j_portable(const JTrace *t, int64_t *slots, size_t limit)
     return j_execute(t, NULL, slots, limit, NULL, NULL, NULL);
 }
 
+static bool j_fixed(const JTrace *t, unsigned slot)
+{
+    return slot < J_TEMP && (slot >= J_LOCALS || !t->output[slot]);
+}
+
+/* A counted loop can read, update and replace the same integer element.
+ * Resolve its slot dependencies once per batch. An invariant bound, step
+ * and mask leave just the counter and optional reduction live across laps. */
+static bool counted_array(const JTrace *t, int64_t *slots, size_t limit,
+                          rn_State *L, Array *array, size_t *done)
+{
+    if (t->nops < 3 || t->nops > 6) return false;
+    const JOp guard = t->ops[0], *step = &t->ops[t->nops - 1];
+    if ((guard.op != OP_LT && guard.op != OP_LE) || guard.lhs >= t->nlocals ||
+        (step->op != OP_ADD && step->op != OP_SUB) || step->lhs != guard.lhs ||
+        t->output[guard.lhs] != step->dst ||
+        !j_fixed(t, guard.rhs) || !j_fixed(t, step->rhs)) return false;
+    const JOp *p = t->ops + 1;
+    const JOp *key = NULL, *load = NULL, *update = NULL, *store = NULL;
+    if (p < step && (p->op == OP_MOD || p->op == OP_AND)) key = p++;
+    if (p < step && p->op == J_LOAD) load = p++;
+    if (p < step && (p->op == OP_ADD || p->op == OP_SUB)) update = p++;
+    if (p < step && p->op == J_STORE) store = p++;
+    unsigned index = key ? key->dst : guard.lhs;
+    if (p != step || (!load && !store) ||
+        (key && (key->lhs != guard.lhs || !j_fixed(t, key->rhs))) ||
+        (load && load->lhs != index) || (store && store->lhs != index)) return false;
+
+    bool reduce = update && load && update->rhs == load->dst &&
+                  update->lhs < t->nlocals && t->output[update->lhs] == update->dst;
+    if (update && !reduce &&
+        (!load || update->lhs != load->dst || !j_fixed(t, update->rhs))) return false;
+    bool write_result = store && update && store->rhs == update->dst;
+    bool write_counter = store && store->rhs == guard.lhs;
+    if (store && !write_result && !write_counter && !j_fixed(t, store->rhs)) return false;
+
+    int64_t bound = slots[guard.rhs], stride = slots[step->rhs];
+    if (guard.op == OP_LE && add_overflow(bound, 1, &bound)) return false;
+    if (step->op == OP_SUB && sub_overflow(0, stride, &stride)) return false;
+    const int64_t mask = key ? slots[key->rhs] : -1;
+    const bool modulo = key && key->op == OP_MOD;
+    if (modulo && mask <= 0) return false;
+    const int64_t delta = update && !reduce ? slots[update->rhs] : 0;
+    const int64_t fill = store && !write_result && !write_counter ? slots[store->rhs] : 0;
+    int64_t counter = slots[guard.lhs], result = reduce ? slots[update->lhs] : 0;
+    int64_t last_index = 0, last_value = 0;
+    const size_t len = array->len;
+    Value *items = array->items;
+    const bool add = update && update->op == OP_ADD;
+    const uint8_t cost = t->cost;
+    size_t n = 0;
+    for (; n < limit && counter < bound; ++n) {
+        int64_t k = counter & mask;
+        if (modulo) {
+            k = counter % mask;
+            if (k < 0) k += mask;
+        }
+        int64_t offset = k < 0 ? k + (int64_t)len : k;
+        if (offset < 0 || (uint64_t)offset >= len) break;
+        Value *item = &items[(size_t)offset];
+        if (item->type != RN_INTEGER) break;
+        int64_t value = item->as.i, next, updated = 0;
+        if (update) {
+            int64_t a = reduce ? result : value, b = reduce ? value : delta;
+            if (add ? add_overflow(a, b, &updated) : sub_overflow(a, b, &updated)) break;
+        }
+        if (add_overflow(counter, stride, &next) || !rn_charge(L, cost)) break;
+        if (store) *item = rn_int(write_result ? updated : write_counter ? counter : fill);
+        last_index = k;
+        last_value = value;
+        result = updated;
+        counter = next;
+    }
+    /* Publish exactly the temporaries from the last completed iteration. */
+    if (n) {
+        if (key) slots[key->dst] = last_index;
+        if (load) slots[load->dst] = last_value;
+        if (update) slots[update->dst] = result;
+        slots[step->dst] = counter;
+        for (unsigned k = 0; k < t->nlocals; ++k)
+            if (t->output[k]) slots[k] = slots[t->output[k]];
+    }
+    *done = n;
+    return true;
+}
+
 size_t j_array(const JTrace *t, int64_t *slots, size_t limit,
                rn_State *L, Array *array)
 {
     if (!slots || !L || !array || !array->items || array->len > array->cap ||
         array->cap > SIZE_MAX / sizeof(Value) || !j_valid(t) || !t->array || !t->cost) return 0;
+    size_t fused;
+    if (counted_array(t, slots, limit, L, array, &fused)) return fused;
     return j_execute(t, NULL, slots, limit, NULL, L, array);
 }
