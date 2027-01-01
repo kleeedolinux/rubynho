@@ -34,8 +34,8 @@ with one exit comparison (`<`, `<=`, `>`, `>=`, `==`, or `!=`).
 Supported operands include signed 64-bit integer constants and locals
 in the current scope. Operations include assignment, addition,
 subtraction, multiplication, signed floor division, negation, bitwise
-operations and remainders with a positive constant divisor. Allocation, captured outer variables
-and general method calls continue in the VM.
+operations and remainders with a positive constant divisor. Captured outer
+variables and general method calls continue in the VM.
 
 Integer division accepts constants and computed divisors of either sign.
 For example, `-7 / 3` and `7 / -3` both produce `-3`. A zero divisor
@@ -65,6 +65,37 @@ trace entry requires a cached lookup showing no Ruby override, a check
 for registered C overrides, and sufficient call depth. Collection and
 method edits clear the cache. Even with native execution enabled, array
 references remain in C and never enter generated machine code.
+
+### Small array literals
+
+The portable compiler also handles a fresh array of one to eight integer
+expressions assigned to a local before any other assignment in the body.
+For example, the following loop creates a new pair on every iteration.
+
+```ruby
+i = 0
+sum = 0
+while i < 100000
+  row = [i, i + 1]
+  sum += row[1]
+  i += 1
+end
+```
+
+The compiler checks that the loop never reads the previous array, passes
+the new array to another method or gives it a second name. Indexed reads
+and one in-bounds write operate on a private copy. After the guards pass,
+the evaluator charges through the literal, allocates the real array and
+charges the remaining bytecodes. It keeps the last completed array and
+integer assignments visible to the caller, including a captured closure.
+
+An iteration that could reach the collection threshold or exhaust the
+memory quota runs in the interpreter. This preserves the safe point after
+allocation, where both the old local and the new operand are still live.
+Forced collection builds use the interpreter for these allocations.
+Run `build/rubynho --stats bench/gc.rb` to inspect the counters.
+
+### Conditional loops
 
 The portable evaluator supports one additional integer comparison in
 the loop body, such as an `if` or `unless`. It compiles both paths,

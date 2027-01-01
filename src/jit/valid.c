@@ -9,6 +9,7 @@ bool j_valid(const JTrace *t)
 
     if (t->array && (t->branch || t->array > t->nlocals ||
                      t->output[t->array - 1])) return false;
+    if (t->literal && (!t->array || t->literal >= t->cost)) return false;
     if (t->objects && (t->branch || t->array || t->objects >> t->nlocals))
         return false;
 
@@ -24,6 +25,7 @@ bool j_valid(const JTrace *t)
         defined[J_LOCALS + i] = true;
 
     bool guarded = false, branched = false, loaded = false, stored = false;
+    unsigned items = 0;
     for (size_t i = 0; i < t->nops; ++i) {
         const JOp *op = &t->ops[i];
         if (op->lhs >= J_SLOTS || !defined[op->lhs]) return false;
@@ -38,6 +40,11 @@ bool j_valid(const JTrace *t)
                 if (guarded) return false;
                 guarded = true;
             }
+            break;
+        case J_ITEM:
+            if (!t->literal || !guarded || loaded || stored || items == J_ITEMS ||
+                op->dst || op->lhs != op->rhs) return false;
+            ++items;
             break;
         case J_STORE:
             if (!t->array || stored || op->dst) return false;
@@ -66,5 +73,6 @@ bool j_valid(const JTrace *t)
             return false;
     }
     if (t->array && !loaded && !stored) return false;
+    if (t->literal && !items) return false;
     return guarded && (!t->branch || branched);
 }

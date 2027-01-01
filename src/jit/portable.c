@@ -167,15 +167,35 @@ static bool filtered_sum(const JTrace *a, const JTrace *b, int64_t *slots,
     return true;
 }
 
+/* Leave an iteration that could trigger collection to the interpreter.
+ * It roots both the previous array and the new one on the VM stack at
+ * the safe point before SET_LOCAL. Spare cells need no additional quota,
+ * but allowing for a full new cell keeps this independent of reuse policy. */
+static bool publish_literal(rn_State *L, const JTrace *t, const Array *staged,
+                            Array **last)
+{
+    size_t bytes = sizeof(Array) + staged->len * sizeof(Value);
+    if (L->stats.memory_used >= L->gc_threshold ||
+        bytes >= L->gc_threshold - L->stats.memory_used ||
+        bytes > L->config.memory_limit - L->stats.memory_used ||
+        !rn_charge(L, t->literal)) return false;
+    Array *fresh = rn_array_copy(L, staged->items, staged->len);
+    if (!fresh || !rn_charge(L, t->cost - t->literal)) return false;
+    *last = fresh;
+    return true;
+}
+
 /* A branch switches suffixes on a false internal guard. For a pair of
  * object traces, choose a whole path at the start of each iteration. */
 static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots,
-                        size_t limit, size_t *spent, rn_State *L, Array *array)
+                        size_t limit, size_t *spent, rn_State *L, Array *array,
+                        Array **last)
 {
     for (size_t done = 0; done < limit; ++done) {
         const JTrace *t = other && first->objects && (done & 1) ? other : first;
         Value *write = NULL;
         int64_t pending = 0;
+        if (last) array->len = 0;
         for (unsigned i = 0; i < t->nops; ++i) {
             const JOp op = t->ops[i];
             const int64_t a = slots[op.lhs];
@@ -197,6 +217,10 @@ static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots
             case OP_MUL: if (mul_overflow(a, b, &slots[op.dst])) return done; break;
             case OP_DIV:
                 if (!num_divmod_small(OP_DIV, a, b, &slots[op.dst])) return done;
+                break;
+            case J_ITEM:
+                if (!last || array->len >= array->cap) return done;
+                array->items[array->len++] = rn_int(a);
                 break;
             case J_LOAD: case J_STORE: {
                 if (!array) return done;
@@ -226,8 +250,9 @@ static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots
         }
         /* Charge each array lap before publishing its write. An interrupt
          * or a failed guard cannot expose a partially executed iteration. */
-        if (array && !rn_charge(L, t->cost)) return done;
+        if (array && !last && !rn_charge(L, t->cost)) return done;
         if (write) *write = rn_int(pending);
+        if (last && !publish_literal(L, t, array, last)) return done;
         for (unsigned i = 0; i < t->nlocals; ++i)
             if (t->output[i]) slots[i] = slots[t->output[i]];
         if (spent) *spent += t->cost;
@@ -248,7 +273,7 @@ size_t j_paths(const JTrace *t, const JTrace *other, int64_t *slots,
     *spent = 0;
     size_t fused;
     if (filtered_sum(t, other, slots, limit, spent, &fused)) return fused;
-    return j_execute(t, other, slots, limit, spent, NULL, NULL);
+    return j_execute(t, other, slots, limit, spent, NULL, NULL, NULL);
 }
 
 size_t j_portable(const JTrace *t, int64_t *slots, size_t limit)
@@ -256,7 +281,7 @@ size_t j_portable(const JTrace *t, int64_t *slots, size_t limit)
     if (!slots || !limit || !j_valid(t) || t->branch || t->array) return 0;
     size_t fused;
     if (counted(t, slots, limit, &fused)) return fused;
-    return j_execute(t, NULL, slots, limit, NULL, NULL, NULL);
+    return j_execute(t, NULL, slots, limit, NULL, NULL, NULL, NULL);
 }
 
 /* Both methods use the same input map but may have distinct operations,
@@ -269,7 +294,7 @@ size_t j_alternate(const JTrace *a, const JTrace *b, int64_t *slots, size_t limi
         memcmp(a->local, b->local, a->nlocals * sizeof *a->local) ||
         memcmp(a->constants, b->constants, a->nconstants * sizeof *a->constants))
         return 0;
-    return j_execute(a, b, slots, limit, NULL, NULL, NULL);
+    return j_execute(a, b, slots, limit, NULL, NULL, NULL, NULL);
 }
 
 static bool j_fixed(const JTrace *t, unsigned slot)
@@ -362,8 +387,25 @@ size_t j_array(const JTrace *t, int64_t *slots, size_t limit,
                rn_State *L, Array *array)
 {
     if (!slots || !L || !array || !array->items || array->len > array->cap ||
-        array->cap > SIZE_MAX / sizeof(Value) || !j_valid(t) || !t->array || !t->cost) return 0;
+        array->cap > SIZE_MAX / sizeof(Value) || !j_valid(t) ||
+        !t->array || t->literal || !t->cost) return 0;
     size_t fused;
     if (counted_array(t, slots, limit, L, array, &fused)) return fused;
-    return j_execute(t, NULL, slots, limit, NULL, L, array);
+    return j_execute(t, NULL, slots, limit, NULL, L, array, NULL);
+}
+
+size_t j_literals(const JTrace *t, int64_t *slots, size_t limit,
+                  rn_State *L, Array **last)
+{
+    _Static_assert((int)J_ITEMS <= (int)RN_ARRAY_INLINE, "one cell per literal");
+    if (!slots || !L || !last || !j_valid(t) || !t->literal) return 0;
+#ifdef RN_GC_STRESS
+    /* Every allocation forces a safe point, including a reused cell. */
+    return 0;
+#endif
+    uint64_t available = L->remaining / t->cost;
+    if (limit > available) limit = (size_t)available;
+    Value items[J_ITEMS];
+    Array staged = {.items = items, .cap = J_ITEMS};
+    return j_execute(t, NULL, slots, limit, NULL, L, &staged, last);
 }

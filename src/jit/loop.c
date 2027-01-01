@@ -202,6 +202,29 @@ static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other, JInlin
             cursor = ctx->call_pc + 1;
             end = loop->tail;
             break;
+        case OP_ARRAY: {
+            /* A fresh local receives the whole literal. Earlier assignments,
+             * aliases and skipped instructions complicate recovery on OOM.
+             * A straight prefix makes the source offset its exact charge. */
+            if (ctx || t->branch || t->array || ins.b || !ins.a || ins.a != sp ||
+                sp > J_ITEMS || sp + t->nops > J_MAX_OPS || end - cursor < 2 ||
+                t->cost != pc - loop->header + 2) return false;
+            Insn set = fn->code[cursor], pop = fn->code[cursor + 1];
+            if (set.op != OP_SET_LOCAL || set.flags || set.b || set.a >= fn->locals ||
+                pop.op != OP_POP || pop.flags || pop.b) return false;
+            for (unsigned i = 0; i < t->nlocals; ++i)
+                if (t->output[i] || t->local[i] == set.a) return false;
+            int slot = map_local(t, set.a);
+            if (slot < 0) return false;
+            t->array = (uint8_t)(slot + 1);
+            t->literal = (uint8_t)(t->cost - 1);
+            for (unsigned i = 0; i < sp; ++i)
+                t->ops[t->nops++] = (JOp){J_ITEM, 0, stack[i], stack[i]};
+            sp = 0;
+            cursor += 2;
+            t->cost += 2;
+            break;
+        }
         case OP_SEND: {
             if (fn != caller || sp <= ins.b || ins.a >= fn->const_count) return false;
             if (ctx) {
@@ -399,7 +422,7 @@ void rn_jit_free(rn_State *L, Function *fn)
  * receiver class, then rule out a host callback. Recheck at every entry. */
 static bool j_builtin_access(rn_State *L, const Function *fn, const JLoop *p, Value recv)
 {
-    if (recv.type != RN_ARRAY || !recv.as.array) return false;
+    if (recv.type != RN_ARRAY || !recv.as.array || L->keyword_slot) return false;
     for (unsigned i = 0; i < 2; ++i) {
         if (!p->access[i]) continue;
         if (p->access[i] > fn->const_count) return false;
@@ -511,6 +534,7 @@ bool rn_jit_loop(rn_State *L, Function *fn, size_t header, size_t tail,
 
     const JTrace *t = &p->trace;
     if (!t->nops) return false;
+    if (t->literal && L->stats.memory_used >= L->gc_threshold) return false;
     int64_t slots[J_SLOTS];
     Array *array = NULL;
     for (size_t i = 0; i < t->nlocals; ++i) {
@@ -543,7 +567,18 @@ bool rn_jit_loop(rn_State *L, Function *fn, size_t header, size_t tail,
     ++L->stats.jit_entries;
     if (p->native.entry) ++L->stats.jit_native_entries;
     size_t done, spent = 0;
-    if (array) {
+    if (t->literal) {
+        /* An allocation failure reports the literal's line and preserves
+         * the previous iteration, even in a captured frame. */
+        if (L->frame) L->frame->line = fn->code[header + t->literal - 1].line;
+        Array *last = NULL;
+        done = j_literals(t, slots, limit, L, &last);
+        if (done) {
+            Value *target = &locals[t->local[t->array - 1]];
+            rn_gc_preserve(L, *target);
+            *target = rn_obj(RN_ARRAY, last);
+        }
+    } else if (array) {
         done = j_array(t, slots, limit, L, array);
     } else if (p->other) {
         done = j_paths(t, p->other, slots, limit, &spent);

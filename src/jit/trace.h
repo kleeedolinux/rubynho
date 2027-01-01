@@ -8,7 +8,7 @@
 enum { J_LOCALS=8, J_CONST=8, J_TEMP=16, J_SLOTS=32, J_MAX_OPS=24, J_CODE=2048 };
 /* Portable-only indexing. lhs is the index and rhs the staged store value.
  * The receiver is held separately, never passed as an integer to machine code. */
-enum { J_LOAD = 254, J_STORE = 255 };
+enum { J_ITEMS = 8, J_ITEM = 253, J_LOAD = 254, J_STORE = 255 };
 typedef struct {
     uint8_t op, dst, lhs, rhs;
 } JOp;
@@ -18,6 +18,7 @@ typedef struct {
     uint8_t array;  /* one-based array local slot, or zero */
     uint8_t objects; /* Bit i excludes local i from all integer operations. */
     uint8_t cost;   /* bytecodes executed per committed lap of this path */
+    uint8_t literal; /* bytecodes through OP_ARRAY, or zero for an existing array */
     uint32_t local[J_LOCALS];
     int64_t constants[J_CONST];
     JOp ops[J_MAX_OPS];
@@ -43,6 +44,8 @@ struct rn_State;
 struct Array;
 size_t j_array(const JTrace *trace, int64_t *slots, size_t limit,
                struct rn_State *L, struct Array *array);
+size_t j_literals(const JTrace *trace, int64_t *slots, size_t limit,
+                  struct rn_State *L, struct Array **last);
 bool j_valid(const JTrace *trace);
 size_t j_arm64(const JTrace *trace, uint8_t code[J_CODE]);
 size_t j_x64(const JTrace *trace, uint8_t code[J_CODE]);
