@@ -24,7 +24,7 @@ static inline CallSite *rn_site_next(rn_State *L, CallSite *pair)
     return pair == L->sites + sizeof L->sites / sizeof *pair ? L->sites : pair;
 }
 
-#if defined(__GNUC__) || defined(__clang__)
+#if !defined(__OPTIMIZE_SIZE__) && (defined(__GNUC__) || defined(__clang__))
 __attribute__((always_inline))
 #endif
 static inline const CallSite *rn_site_lookup(rn_State *L, const Function *fn,

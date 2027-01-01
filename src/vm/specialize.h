@@ -5,7 +5,7 @@
 
 /* Helpers are called inside the dispatch loop. Inlining the fixed
  * group width lets the compiler unroll the interrupt polls. */
-#if defined(__GNUC__) || defined(__clang__)
+#if !defined(__OPTIMIZE_SIZE__) && (defined(__GNUC__) || defined(__clang__))
 #define RN_VM_INLINE static inline __attribute__((always_inline))
 #else
 #define RN_VM_INLINE static inline

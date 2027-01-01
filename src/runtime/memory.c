@@ -2,6 +2,9 @@
 #include "string/hash.h"
 #include <stdlib.h>
 
+/* Provide the external definition of the inline function in internal.h. */
+extern inline bool rn_name_is(const String *s, const char *name);
+
 /* All external buffers and executable pages share the same quota. An
  * unsuccessful growth leaves the caller's old allocation intact. */
 bool rn_reserve(rn_State *L, size_t bytes)

@@ -75,7 +75,9 @@ struct String {
     uint16_t chars; /* Zero if unknown, UINT16_MAX for ASCII, else character count. */
     char bytes[];
 };
-static inline bool rn_name_is(const String *s, const char *name) {
+/* A C11 external inline lets speed builds fold known names and size builds
+ * share one out-of-line comparison across all translation units. */
+inline bool rn_name_is(const String *s, const char *name) {
     return s && s->len==strlen(name) && memcmp(s->data,name,s->len)==0;
 }
 enum { RN_ARRAY_INLINE = 8 };
