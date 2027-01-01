@@ -132,8 +132,19 @@ bool rn_haskeywords(const rn_State *L);
 /* Indices start at 1. The topmost slot is -1. rn_settop(L, 0) clears the
  * visible frame. Failure of a boolean mutation leaves stack height unchanged. */
 int rn_gettop(const rn_State *L);
+/* Queries leave status unchanged. An absent slot has absolute index 0.
+ * Check space for extra pushes on the fixed stack, including hidden frames. */
+int rn_absindex(const rn_State *L, int index);
+bool rn_checkstack(const rn_State *L, int extra);
 bool rn_settop(rn_State *L, int index);
 bool rn_pop(rn_State *L, int count);
+/* Resolve all indices before editing. Positive rotations move values toward
+ * the top, wrapping within [index, top]. The magnitude must fit that range. */
+bool rn_copy(rn_State *L, int from, int to);
+bool rn_rotate(rn_State *L, int index, int shift);
+bool rn_insert(rn_State *L, int index);  /* Move the top value to index. */
+bool rn_remove(rn_State *L, int index);  /* Close the gap after removal. */
+bool rn_replace(rn_State *L, int index); /* Copy the top to index and pop. */
 bool rn_pushvalue(rn_State *L, int index);
 bool rn_pushnil(rn_State *L);
 bool rn_pushboolean(rn_State *L, bool value);

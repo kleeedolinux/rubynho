@@ -40,9 +40,16 @@ second element. The call replaces both slots with one integer.
 | Operation | Effect on success |
 | --- | --- |
 | `rn_gettop(L)` | Returns the number of visible values. |
+| `rn_absindex(L, i)` | Returns the positive index of a visible slot or 0 if absent. |
+| `rn_checkstack(L, n)` | Tests whether the state has room for `n` more stack slots. |
 | `rn_settop(L, n)` | Resizes to `n` slots, padding with nil. Zero clears the frame. For negative indices, -1 keeps the top and -2 drops one. |
 | `rn_pop(L, n)` | Removes `n` values. |
 | `rn_pushvalue(L, i)` | Duplicates a slot. Objects retain their identity. |
+| `rn_copy(L, from, to)` | Overwrites `to` with the value at `from`. Keeps the same height. |
+| `rn_rotate(L, i, n)` | Rotates slots `i` through the top by `n` places. Positive shifts move toward the top and wrap. |
+| `rn_insert(L, i)` | Moves the top value to `i`, shifting intervening values up one slot. |
+| `rn_remove(L, i)` | Drops slot `i` and moves subsequent values down one slot. |
+| `rn_replace(L, i)` | Copies the top value into `i`, then pops one slot. With `i = -1`, simply pops. |
 | `rn_loadstring`, `rn_loadbuffer` | Push a compiled callable. Use `rn_pushvalue` to retain a copy for repeated calls. |
 | `rn_pcall(L, n)` | Replaces a script, Proc or C function followed by `n` arguments with one result. Use zero arguments for a loaded script. |
 | `rn_callmethod(L, name, n)` | Replaces a receiver followed by `n` arguments with one result. |
@@ -53,6 +60,34 @@ second element. The call replaces both slots with one integer.
 The buffer variants take a byte count and source name for diagnostics. The
 input need only remain valid during compilation. Embedded NUL bytes in source
 are errors. Use `rn_pushlstring(L, bytes, len)` to pass binary **data**.
+
+### Reordering arguments
+
+If two arguments are already on top, record the first slot before pushing a
+saved callable. Move the callable below the pair without duplicating either
+argument.
+
+```c
+bool call_pair(rn_State *L, rn_Ref fn) {
+    int first = rn_absindex(L, -2);
+    if (!first || !rn_checkstack(L, 1) || !rn_getref(L, fn)) return false;
+    return rn_insert(L, first) && rn_pcall(L, 2) == RN_OK;
+}
+```
+
+Absolute indices stay fixed across pushes within a frame. A rearrangement
+can change the value at that index. Both queries leave the error status
+unchanged. `rn_checkstack` accounts for hidden frames and returns false
+for a negative request or a pending error. The stack has fixed capacity.
+A successful check reserves no space for the callee or heap allocations.
+
+The five in-place edits resolve indices before changing any slots and need
+no spare space. They work even on a full stack. An invalid index or a shift
+larger in magnitude than the selected range reports `RN_API` with the
+stack unchanged. A shift of zero or a whole range is a no-op. For example,
+rotating `[a, b, c, d]` with `rn_rotate(L, 2, 1)` gives `[a, d, b, c]`.
+If an error is pending, the edits leave the stack intact. `rn_pop` and
+`rn_settop` can still shrink the frame.
 
 ## Calling a method every frame
 

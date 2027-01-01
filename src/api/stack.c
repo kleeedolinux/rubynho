@@ -9,13 +9,92 @@ int rn_gettop(const rn_State *L) {
     return L ? (int)(L->top - L->base) : 0;
 }
 
-const Value *rn_api_at(const rn_State *L, int index) {
+int rn_absindex(const rn_State *L, int index) {
     int count = rn_gettop(L);
-    /* Adjust before converting to an unsigned offset. Even INT_MIN is valid
-     * input for the bounds check. */
-    int slot = index < 0 ? count + index : index - 1;
-    if (slot < 0 || slot >= count) return NULL;
-    return &L->stack[L->base + (size_t)slot];
+    /* The negative branch fits even for INT_MIN or a full stack. */
+    if (index < 0) index = count + index + 1;
+    return index > 0 && index <= count ? index : 0;
+}
+
+bool rn_checkstack(const rn_State *L, int extra) {
+    return L && !L->writing && L->status == RN_OK && extra >= 0 &&
+           (size_t)extra <= RN_STACK_MAX - L->top;
+}
+
+const Value *rn_api_at(const rn_State *L, int index) {
+    int slot = rn_absindex(L, index);
+    return slot ? &L->stack[L->base + (size_t)slot - 1] : NULL;
+}
+
+/* Stack roots are snapshotted together. These edits can only move or
+ * discard existing roots and never allocate or run a GC safe point. */
+static Value *edit_slot(rn_State *L, int index) {
+    if (!rn_api_ready(L)) return NULL;
+    int slot = rn_absindex(L, index);
+    if (!slot) {
+        rn_fail(L, RN_API, "invalid stack index");
+        return NULL;
+    }
+    return &L->stack[L->base + (size_t)slot - 1];
+}
+
+bool rn_copy(rn_State *L, int from, int to) {
+    Value *target = edit_slot(L, to);
+    if (!target) return false;
+    const Value *source = rn_api_at(L, from);
+    if (!source) return rn_fail(L, RN_API, "invalid stack index");
+    *target = *source;
+    return true;
+}
+
+static void reverse_slots(Value *first, Value *last) {
+    while (first < last) {
+        Value tmp = *first;
+        *first++ = *last;
+        *last-- = tmp;
+    }
+}
+
+bool rn_rotate(rn_State *L, int index, int shift) {
+    Value *first = edit_slot(L, index);
+    if (!first) return false;
+    Value *last = &L->stack[L->top - 1];
+    int length = (int)(last - first) + 1;
+    if (shift < -length || shift > length)
+        return rn_fail(L, RN_API, "rotation exceeds stack range");
+    if (shift < 0) shift += length;
+    if (!shift || shift == length) return true;
+    reverse_slots(first, last - shift);
+    reverse_slots(last - shift + 1, last);
+    reverse_slots(first, last);
+    return true;
+}
+
+bool rn_insert(rn_State *L, int index) {
+    Value *slot = edit_slot(L, index);
+    if (!slot) return false;
+    Value *last = &L->stack[L->top - 1];
+    if (slot != last) {
+        Value top = *last;
+        memmove(slot + 1, slot, (size_t)(last - slot) * sizeof(Value));
+        *slot = top;
+    }
+    return true;
+}
+
+bool rn_remove(rn_State *L, int index) {
+    Value *slot = edit_slot(L, index);
+    if (!slot) return false;
+    Value *last = &L->stack[L->top - 1];
+    if (slot != last) memmove(slot, slot + 1, (size_t)(last - slot) * sizeof(Value));
+    --L->top;
+    return true;
+}
+
+bool rn_replace(rn_State *L, int index) {
+    if (!rn_copy(L, -1, index)) return false;
+    --L->top;
+    return true;
 }
 
 bool rn_pop(rn_State *L, int count) {
