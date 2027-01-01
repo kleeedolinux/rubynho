@@ -4,7 +4,7 @@ Rubynho is an embeddable Ruby runtime written in C11. It has its own lexer,
 compiler, bytecode VM, garbage collector and loop JIT. The library builds
 without Ruby, mruby, Lua, LLVM or a package manager.
 
-**0.2.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
+**0.3.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
 library deliberately leaves host I/O and process control to the embedder.
 
 ## Run Ruby
@@ -22,7 +22,22 @@ make test
 
 The CLI accepts a file, `-e` code or a complete script on stdin. Use `-c`
 to check syntax, `--help` for options and `--stats` to see work units, heap
-usage, collections and JIT entries on stderr.
+usage, collection steps, cache hits and JIT entries on stderr.
+
+### Distribute a precompiled script
+
+```sh
+build/rubynho --compile build/demo.rnb -e 'puts 6 * 7'
+build/rubynho -c --bytecode build/demo.rnb
+build/rubynho --bytecode build/demo.rnb
+# 42
+```
+
+Choose a new output path. The CLI refuses to overwrite existing files.
+**Load only bytecode produced by your own trusted toolchain.** The loader
+checks the format, checksum and instruction structure. It cannot establish
+who produced an image. See the [CLI guide](docs/cli-bytecode.md) and the
+[C API and format](docs/bytecode.md).
 
 ## Embed in C
 
@@ -67,8 +82,31 @@ build/host
 - [Register a checked C function](examples/embed.c) with `rn_register`.
 - [Set limits and reuse compiled code](examples/sandbox.c) with `rn_loadstring` and `rn_pcall`.
 - [Pass Ruby keywords](docs/api.md#passing-ruby-keywords) with `rn_pcallkw` and `rn_callmethodkw`.
+- [Give Ruby an opaque native object](docs/userdata.md) with `rn_newuserdata`.
+  Its optional finalizer runs once at collection or shutdown.
+  Run `make userdata` for the [C++17 example](examples/userdata.cpp).
 - [Read the API guide](docs/api.md) for callback frames, conversions,
   containers, globals, persistent references and errors.
+
+### Schedule collections in a game loop
+
+```c
+rn_Config cfg = rn_default_config();
+cfg.gc_step = 32;
+rn_State *L = rn_newstate(&cfg);
+if (!L) return 1;
+
+/* At the end of a frame, optionally advance the collector again. */
+bool finished = rn_gcstep(L, 128);
+(void)finished;
+rn_close(L);
+```
+
+The default is full collection. A positive `gc_step` spreads work across
+safe points. The host can use `rn_gcstep` with either mode. It returns true
+when a cycle completes. A step limits work units. Root scanning, bulk edits
+and native finalizers can still cause variable pauses. See
+[collector scheduling and lifetime](docs/gc.md).
 
 ## Control guest code
 
@@ -97,6 +135,12 @@ OS limits. See [sandbox guarantees and limitations](docs/sandbox.md).
 | `--no-jit` | Checked bytecode interpreter |
 | `--jit` (default) | Compiles eligible hot integer loops and array accesses into specialized operations executed by portable C |
 | `--native-jit` | Allows native AArch64 or x86-64 code on supported hosts, with portable and interpreter fallback |
+
+The interpreter uses [two-way inline caches](docs/inline-caches.md)
+for method calls, [shared shapes](docs/shapes.md) for instance variables
+and [checked specialization](docs/specialization.md) for common operations.
+Caches belong to each state. Saved code contains no machine pointers,
+warmed caches or executable pages.
 
 The [JIT](docs/jit.md) checks input types, arithmetic overflow and the
 remaining instruction budget. Native code pages transition from writable
@@ -136,6 +180,8 @@ extension ABI are unavailable. There is no native extension loader or guest
 | `make test` | C tests, embedding examples, CLI and all selected Ruby cases |
 | `make sanitize` | Test suite with AddressSanitizer and UndefinedBehaviorSanitizer |
 | `make stress` | Sanitizers with frequent GC and executable mappings disabled |
+| `make compat-bytecode` | Compile, validate and execute all selected scripts in fresh states |
+| `make bench-pauses` | Measure the longest collector call and total collection time |
 | `make watchdog` | POSIX thread cancellation and VM recovery |
 | `RUBY4=/path/to/ruby make compat` | Recheck expected outputs using an installed Ruby 4 interpreter |
 | `RN_COMPAT_NATIVE=1 make compat` | Compare native-enabled execution with the interpreter |
@@ -147,16 +193,20 @@ to supply a reference executable. Results depend strongly on the workload.
 
 ### Measured on macOS arm64
 
-In [paired trials](bench/README.md#paired-measurements-for-020) against
-0.1.0, Rubynho 0.2.0 ran the array workload **7.6× faster** and the branch
-workload **3.2× faster**. The integer loop took 3.7% longer. Each number
-compares the median of 21 runs with the default JIT.
+In [21 paired trials per build](bench/README.md#paired-measurements-for-030)
+against 0.2.0, the division loop took **24.2% less time**, alternating
+method calls took **8.2% less** and strings took **7.3% less**. Arrays took
+5.7% longer and the eight-field sprite took 2.0% longer. Results include
+process startup and may vary on other systems.
+
+In the [collector benchmark](bench/README.md#scheduling-and-pauses), the
+median longest call fell from **978 µs to 68 µs** with incremental steps.
+Total collector time rose from 978 µs to 1,118 µs per cycle. A fresh state
+used 47,217 tracked bytes. The compact build completed the 100,000-array
+workload under a 32 KiB VM limit, peaking at 28,524 tracked bytes. These
+counts exclude host and OS overhead.
 
 The earlier [mruby 3.4.0 comparison](bench/README.md#sample-measurements-for-010)
-used Rubynho 0.1.0. That build ran the integer and branch loops faster
-than mruby. mruby was faster on recursion, dispatch, arrays, allocation
-and strings.
-
-A fresh 0.2.0 state used 46,016 tracked bytes. The compact build completed
-the 100,000-array workload under a 32 KiB VM limit, peaking at 27,323 tracked
-bytes. These counts exclude host and OS overhead.
+used Rubynho 0.1.0. That build ran integer and branch loops faster than
+mruby. mruby was faster on recursion, dispatch, arrays, allocation and
+strings. The 0.3.0 results above compare Rubynho versions only.
