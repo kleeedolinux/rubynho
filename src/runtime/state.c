@@ -5,6 +5,11 @@
 
 void rn_destroy_heap(rn_State *L);
 
+const char *rn_version(void)
+{
+    return RN_VERSION;
+}
+
 rn_Config rn_default_config(void)
 {
     return (rn_Config){

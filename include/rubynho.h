@@ -9,7 +9,10 @@
 extern "C" {
 #endif
 
-#define RN_VERSION "0.10.0"
+#define RN_VERSION "1.0.0"
+#define RN_VERSION_MAJOR 1
+#define RN_VERSION_MINOR 0
+#define RN_VERSION_PATCH 0
 typedef struct rn_State rn_State;
 typedef enum {
     RN_OK, RN_SYNTAX, RN_RUNTIME, RN_TYPE, RN_ARGUMENT, RN_NAME,
@@ -54,6 +57,8 @@ typedef struct {
     uint64_t inlined_calls;
 } rn_Stats;
 
+/* Version of the linked runtime. This constant string needs no state. */
+const char *rn_version(void);
 /* Each state is isolated. Use it from one thread at a time. */
 rn_Config rn_default_config(void);
 rn_State *rn_newstate(const rn_Config *config);

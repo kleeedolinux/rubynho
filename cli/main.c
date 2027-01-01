@@ -158,7 +158,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (opt.version) {
-        puts("Rubynho " RN_VERSION);
+        printf("Rubynho %s\n", rn_version());
         return 0;
     }
     if (opt.depth > config.call_limit) {

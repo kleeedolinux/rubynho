@@ -17,8 +17,8 @@ expect '-v' "$exe" -e 'puts ARGV[0]' -- -v
 
 "$exe" --help >"$tmp/help" || fail '--help failed'
 grep -q 'Usage:' "$tmp/help" || fail 'missing usage text'
-"$exe" --version >"$tmp/version" || fail '--version failed'
-grep -q '^Rubynho ' "$tmp/version" || fail 'missing version text'
+engine_version=$("$exe" -e 'puts RUBY_ENGINE_VERSION') || fail 'missing engine version'
+expect "Rubynho $engine_version" "$exe" --version
 expect 42 "$exe" --stats -e 'puts 42' 2>"$tmp/stats"
 grep -q '^rubynho: ' "$tmp/stats" || fail 'missing statistics on stderr'
 
