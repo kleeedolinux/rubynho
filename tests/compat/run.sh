@@ -63,11 +63,18 @@ while read -r suite name; do
         fi
     fi
     [ "$vm" != --oracle-only ] || continue
+    if [ "${RN_COMPAT_BYTECODE:-0}" = 1 ]; then
+        "$vm" --compile "$tmp/$name.rnyb" "$source"
+        "$vm" -c --bytecode "$tmp/$name.rnyb" > "$tmp/check"
+        set -- --bytecode "$tmp/$name.rnyb"
+    else
+        set -- "$source"
+    fi
     result=pass
     for variant in "$jit" --no-jit; do
         actual="$tmp/$variant"
         rc=0
-        (ulimit -t 5; ulimit -f 2048; exec "$vm" "$variant" "$source") > "$actual" 2> "$tmp/errors" || rc=$?
+        (ulimit -t 5; ulimit -f 2048; exec "$vm" "$variant" "$@") > "$actual" 2> "$tmp/errors" || rc=$?
         if [ -s "$tmp/errors" ] &&
            grep -Eq 'AddressSanitizer|UndefinedBehaviorSanitizer|:[0-9]+:[0-9]+: runtime error:' "$tmp/errors"; then
             cat "$tmp/errors" >&2

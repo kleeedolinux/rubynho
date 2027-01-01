@@ -14,6 +14,9 @@ sh tests/compat/run.sh build/rubynho --extended  # also report exploratory cases
 sh tests/compat/run.sh build/rubynho --strict    # require every case to pass
 ```
 
+Use `make compat-bytecode` to compile each case once, verify the saved
+image and repeat both executions from that image in fresh states.
+
 Set `RN_COMPAT_NATIVE=1` to compare `--native-jit` against `--no-jit` instead.
 The native path is opt-in and may fall back to portable execution. Identical
 output alone cannot confirm that any native code ran.

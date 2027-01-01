@@ -18,9 +18,7 @@ $(BUILD)/%.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(INCLUDES) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c $< -o $@
 $(LIB): $(OBJECTS) Makefile
-	$(RM) $@.tmp
-	$(AR) rcs $@.tmp $(OBJECTS)
-	mv $@.tmp $@
+	@tmp="$@.$$$$.tmp"; $(AR) rcs "$$tmp" $(OBJECTS) && mv "$$tmp" "$@"
 $(CLI): $(BUILD)/cli/main.o $(LIB)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 $(BUILD)/tests/%: $(BUILD)/tests/%.o $(LIB)
@@ -41,6 +39,17 @@ compat: all
 	sh tests/compat/run.sh $(CLI) --strict
 bench: all
 	sh bench/run.sh $(CLI)
+.PHONY: bench-pauses
+bench-pauses: $(BUILD)/bench/pauses.o $(LIB)
+	$(CC) $(LDFLAGS) -o $(BUILD)/bench/pauses $^ $(LDLIBS)
+	$(BUILD)/bench/pauses
+.PHONY: compat-bytecode
+compat-bytecode: all
+	RN_COMPAT_BYTECODE=1 sh tests/compat/run.sh $(CLI) --strict
+.PHONY: userdata
+userdata: $(LIB) examples/userdata.cpp
+	$(CXX) $(INCLUDES) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -Wall -Wextra -Wpedantic examples/userdata.cpp $(LIB) $(LDFLAGS) $(LDLIBS) -o $(BUILD)/userdata
+	$(BUILD)/userdata
 .PHONY: watchdog
 watchdog: $(LIB) tests/watchdog.c
 	@mkdir -p $(BUILD)/tests
@@ -62,7 +71,7 @@ amalgamation:
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -I$(BUILD)/dist -DRN_NO_NATIVE_JIT $(BUILD)/dist/rubynho.c examples/embed.c $(LDFLAGS) $(LDLIBS) -o $(BUILD)/dist/embed
 	$(BUILD)/dist/embed
 clean:
-	$(RM) -r $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist $(BUILD)/tiny
-	$(RM) $(CLI) $(LIB) $(EMBED) $(BUILD)/sandbox
+	$(RM) -r $(BUILD)/bench $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist $(BUILD)/tiny
+	$(RM) $(CLI) $(LIB) $(EMBED) $(BUILD)/sandbox $(BUILD)/userdata
 .SECONDARY:
--include $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(BUILD)/examples/sandbox.d $(addsuffix .d,$(TESTS))
+-include $(BUILD)/bench/pauses.d $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(BUILD)/examples/sandbox.d $(addsuffix .d,$(TESTS))
