@@ -85,7 +85,9 @@ amalgamation:
 clean:
 	$(RM) -r $(BUILD)/sizes $(BUILD)/worker $(BUILD)/bench $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist $(BUILD)/tiny
 	$(RM) $(CLI) $(LIB) $(EMBED) $(BUILD)/sandbox $(BUILD)/frame $(BUILD)/userdata
-.SECONDARY:
+# Keep test objects between runs. Ordinary prerequisites, especially new
+# library objects, must still rebuild when missing from an existing build.
+.SECONDARY: $(addsuffix .o,$(TESTS))
 -include $(wildcard $(BUILD)/bench/*.d) $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(BUILD)/examples/sandbox.d $(BUILD)/examples/frame.d $(addsuffix .d,$(TESTS))
 
 # Optional Linux/macOS supervisor. Keep native code generation out of the
