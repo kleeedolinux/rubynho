@@ -13,7 +13,8 @@
  * JUMP with b>0 restores the operand depth in locals[b-1]. Mask 2 keeps
  * the break value above the restored stack. Mask 1 identifies redo.
  * SEND uses 1 to return a setter's last argument. SEND, SUPER and YIELD
- * use 2 for a packed array of arguments. SUPER uses 4 for a block.
+ * use 2 for a packed array of arguments and 8 for a final keyword
+ * argument. SUPER uses 4 for a block.
  * TRY with 1 protects an ensure body against nonlocal block exits.
  * END_TRY with 1 resumes a suspended exit after the ensure body. */
 typedef enum {
@@ -40,6 +41,7 @@ typedef enum {
     OP_GET_SCOPED_CONST, OP_GET_BLOCK,
     OP_MARK_STACK /* store operand depth in locals[a] */
 } Op;
+enum { RN_CALL_KEYWORDS = 8 };
 typedef struct {
     uint8_t op;
     uint8_t flags;

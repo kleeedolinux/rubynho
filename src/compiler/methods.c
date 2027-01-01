@@ -114,6 +114,17 @@ bool rn_p_parameter_item(Parser *p, TokenKind close, bool *keywords, bool *rest_
         if (*keywords) rn_p_syntax(p, "positional argument after keyword parameter");
         return !p->failed && rn_p_bind_parameter(p, false, close);
     }
+    if (p->cur.kind == TK_POW && rn_p_peek(p).kind == TK_NIL) {
+        if (*keywords) {
+            rn_p_syntax(p, "unexpected **nil after keyword parameter");
+            return false;
+        }
+        rn_p_advance(p);
+        rn_p_advance(p);
+        p->scope->fn->reject_keywords = true;
+        *keywords = *rest_keywords = true;
+        return true;
+    }
     if (!*keywords) start_keywords(p);
     if (p->failed) return false;
     *keywords = true;
@@ -162,6 +173,7 @@ static void methods_parameters(Parser *p, bool parens) {
             rn_p_declare_local(p, rn_p_spelling("<rest>"));
             ++fn->arity;
             fn->has_rest = true;
+            fn->keywords = true;
             rn_p_declare_local(p, rn_p_spelling("<forwarding>"));
         }
         if (forward || rn_p_match(p, TK_AMP)) {

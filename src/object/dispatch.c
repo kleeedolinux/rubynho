@@ -21,7 +21,10 @@ static bool missing(RN_METHOD_ARGS)
             if (argc) memmove(args + 1, argv, (size_t)argc * sizeof(Value));
             args[0] = symbol;
             L->top += (size_t)argc + 1;
+            const Value *saved = L->keyword_slot;
+            if (argc && saved == &argv[argc - 1]) L->keyword_slot = &args[argc];
             bool ok = obj_invoke(L, recv, owner, method, argc + 1, args, block, out);
+            L->keyword_slot = saved;
             L->top = top;
             return ok;
         }

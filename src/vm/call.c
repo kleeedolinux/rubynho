@@ -10,8 +10,10 @@ static bool forward_super(rn_State *L, Frame *f, int argc, const Value *argv,
         (f->fn->keywords && f->fn->arity >= f->fn->locals)) return rn_vm_bad(L);
     bool keywords = f->fn->keywords && argv[argc].type == RN_HASH;
     if (keywords && argc == INT_MAX) return rn_vm_bad(L);
-    if (!f->fn->has_rest)
+    if (!f->fn->has_rest) {
+        if (keywords) L->keyword_slot = &argv[argc];
         return rn_super(L, f->owner, f->self, f->fn->name, argc + keywords, argv, block, out);
+    }
 
     size_t post = f->fn->post_count;
     if (post >= (size_t)argc) return rn_vm_bad(L);
@@ -35,6 +37,7 @@ static bool forward_super(rn_State *L, Frame *f, int argc, const Value *argv,
     if (len) memcpy(args + pre, items, len * sizeof(Value));
     if (post) memcpy(args + pre + len, argv + pre + 1, post * sizeof(Value));
     L->top += fixed + len;
+    if (keywords) L->keyword_slot = &args[fixed + len - 1];
     bool ok = rn_super(L, f->owner, f->self, f->fn->name, (int)(fixed + len), args,
                        block, out);
     L->top = top;
@@ -67,6 +70,20 @@ bool rn_vm_call(rn_State *L, Frame *f, Insn insn, int argc, const Value *argv)
         if (count) memcpy(args, packed->items, count * sizeof(Value));
         if (with_block) args[count] = block;
         L->top = L->top - 1 + count;
+    }
+    const Value *keyword = NULL;
+    if (insn.flags & RN_CALL_KEYWORDS) {
+        if (!count) return rn_vm_bad(L);
+        Value last = args[count - 1];
+        if (last.type == RN_HASH && last.as.hash && last.as.hash->len) {
+            keyword = &args[count - 1];
+        } else {
+            /* An empty **hash or the absent keyword slot in ... contributes
+             * no argument. Keep the block rooted above the original args. */
+            if (last.type != RN_NIL && last.type != RN_HASH)
+                return rn_fail(L, RN_TYPE, "expected keyword hash");
+            --count;
+        }
     }
     Value result = rn_nil();
     bool ok;
@@ -102,6 +119,8 @@ bool rn_vm_call(rn_State *L, Frame *f, Insn insn, int argc, const Value *argv)
     /* A forwarded block's break belongs to the original call. */
     bool activate = with_block && block.type == RN_PROC && !block.as.proc->active;
     if (activate) block.as.proc->active = true;
+    const Value *saved = L->keyword_slot;
+    L->keyword_slot = keyword;
     if (send)
         ok = rn_send(L, L->stack[base], name, (int)count, args, block, &result);
     else if (insn.op == OP_YIELD)
@@ -110,6 +129,7 @@ bool rn_vm_call(rn_State *L, Frame *f, Insn insn, int argc, const Value *argv)
         ok = forward_super(L, f, argc, argv, block, &result);
     else
         ok = rn_super(L, f->owner, f->self, f->fn->name, (int)count, args, block, &result);
+    L->keyword_slot = saved;
     if (activate) {
         block.as.proc->active = false;
         if (!ok) ok = rn_vm_catch(L, block, &result);

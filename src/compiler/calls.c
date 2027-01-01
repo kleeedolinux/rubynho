@@ -5,6 +5,7 @@ typedef struct {
     bool explicit_args;
     bool pass_block;
     bool packed;
+    bool keywords;
 } Arguments;
 
 /* In command position "f -1" is a call, but "f - 1" is subtraction.
@@ -28,9 +29,12 @@ static bool starts_arguments(Parser *p) {
     }
 }
 
-static void dispatch(Parser *p, Op op, uint32_t a, uint16_t b, bool packed) {
+static void dispatch(Parser *p, Op op, uint32_t a, uint16_t b, Arguments args) {
     uint32_t i = rn_p_emit(p, op, a, b);
-    if (!p->failed && packed) p->scope->fn->code[i].flags = 2;
+    if (!p->failed)
+        p->scope->fn->code[i].flags = (args.packed ? 2 : 0) |
+            (op == OP_SUPER && args.pass_block ? 4 : 0) |
+            (args.keywords ? RN_CALL_KEYWORDS : 0);
 }
 
 static bool load_hidden(Parser *p, const char *name) {
@@ -64,7 +68,7 @@ static void block_argument(Parser *p) {
     s.fn->has_rest = true;
     rn_p_emit(p, OP_GET_LOCAL, 0, 0);
     rn_p_emit(p, OP_GET_LOCAL, 1, 0);
-    dispatch(p, OP_SEND, rn_p_name_const(p, name), 1, true);
+    dispatch(p, OP_SEND, rn_p_name_const(p, name), 1, (Arguments){.packed = true});
     uint32_t fn = rn_p_end_scope(p);
     rn_p_emit(p, OP_CLOSURE, fn, 0);
 }
@@ -94,10 +98,14 @@ static void argument(Parser *p, Arguments *args) {
         return;
     }
     if (rn_p_starts_label(p)) {
+        args->keywords = true;
         rn_p_keyword_hash(p);
     } else {
         rn_p_expr(p, PREC_ASSIGN);
-        if (p->cur.kind == TK_ASSOC) rn_p_keyword_hash(p);
+        if (p->cur.kind == TK_ASSOC) {
+            args->keywords = true;
+            rn_p_keyword_hash(p);
+        }
     }
     if (args->packed) rn_p_send_name(p, "<<", 1);
     else ++args->count;
@@ -129,6 +137,10 @@ static Arguments arguments(Parser *p, TokenKind close) {
                 break;
             }
             rn_p_send_name(p, "concat", 1);
+            /* The hidden slot holds nil when the caller passed no keywords. */
+            rn_p_emit(p, OP_GET_LOCAL, slot, depth);
+            rn_p_send_name(p, "<<", 1);
+            args.keywords = true;
             if (!load_hidden(p, "<block>")) rn_p_syntax(p, "missing forwarded block");
             args.pass_block = true;
             break;
@@ -170,7 +182,7 @@ static void literal_block(Parser *p, Arguments *args, ScopeKind kind) {
 static void finish_call(Parser *p, Token name, Arguments args) {
     literal_block(p, &args, rn_p_named(name, "lambda") ? S_LAMBDA : S_BLOCK);
     dispatch(p, args.pass_block ? OP_SEND_BLOCK : OP_SEND,
-             rn_p_name_const(p, name), args.count, args.packed);
+             rn_p_name_const(p, name), args.count, args);
 }
 
 static bool writing(Parser *p) {
@@ -247,11 +259,9 @@ void rn_p_parse_yield_super(Parser *p, Token keyword) {
     Arguments args = arguments(p, TK_EOF);
     if (keyword.kind == TK_YIELD) {
         if (args.pass_block) rn_p_syntax(p, "unexpected block argument to yield");
-        dispatch(p, OP_YIELD, args.count, 0, args.packed);
+        dispatch(p, OP_YIELD, args.count, 0, args);
     } else {
         literal_block(p, &args, S_BLOCK);
-        uint32_t i = rn_p_emit(p, OP_SUPER, args.count, !args.explicit_args);
-        if (!p->failed)
-            p->scope->fn->code[i].flags = (args.packed ? 2 : 0) | (args.pass_block ? 4 : 0);
+        dispatch(p, OP_SUPER, args.count, !args.explicit_args, args);
     }
 }

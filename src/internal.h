@@ -104,7 +104,7 @@ struct Function {
     Value *constants;
     size_t const_count, const_capacity;
     uint32_t locals, arity, min_arity;
-    bool block, captures, has_rest, keywords, keyword_required;
+    bool block, captures, has_rest, keywords, keyword_required, reject_keywords;
     uint32_t post_count;
     void *jit;
 };
@@ -140,13 +140,16 @@ struct rn_State {
     size_t output_used;
     uint64_t remaining;
     atomic_bool interrupted;
+    bool initializing, writing;
     Obj *objects, *gray;
     size_t gc_threshold;
     Hash *globals, *constants, *natives, *registry;
     int64_t next_ref;
     Class *enumerator_class, *module_class, *exception_class, *false_class, *object_class, *classes[RN_ENV+1];
     Value main, unwind_target, unwind_value;
-    bool initializing, writing;
+    /* A keyword argument belongs to a call, never to the underlying Hash.
+     * The caller keeps this slot rooted until dispatch returns. */
+    const Value *keyword_slot;
     Value pending_exception;
     size_t message_offset;
     DispatchEntry dispatch[8];

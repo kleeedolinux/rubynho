@@ -71,10 +71,12 @@ bool rn_execute(rn_State *L, Function *fn, Value self, Class *owner, Env *parent
 {
     if (!fn || !out || argc < 0 || (argc && !argv))
         return rn_fail(L, RN_API, "invalid function invocation");
-    /* The compiler packs keywords in a trailing hash. Required positional
-     * arguments take precedence when there is no extra argument. */
-    bool keywords = fn->keywords && (unsigned)argc > fn->min_arity &&
-                    argv[argc - 1].type == RN_HASH;
+    /* Only syntactic keywords may fill keyword parameters. Methods with
+     * no keyword parameters receive the implicit hash as a positional. */
+    bool supplied = argc && L->keyword_slot == &argv[argc - 1];
+    if (supplied && fn->reject_keywords)
+        return rn_fail(L, RN_ARGUMENT, "no keywords accepted");
+    bool keywords = supplied && fn->keywords;
     if (keywords) --argc;
     if (!check_arity(L, fn, argc) || !rn_enter(L)) return false;
 
