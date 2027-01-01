@@ -138,6 +138,7 @@ static bool render(Format *f, Value v, bool inspect, size_t depth) {
         String *name = v.as.instance->klass->name;
         return format_text(f, "#<") && append(f, name->data, name->len) && format_text(f, ">");
     }
+    case RN_USERDATA: return format_text(f, "#<Userdata>");
     case RN_PROC: return format_text(f, "#<Proc>");
     case RN_NATIVE: case RN_FUNCTION: return format_text(f, "#<Method>");
     default: return rn_fail(f->L, RN_TYPE, "invalid value to inspect");

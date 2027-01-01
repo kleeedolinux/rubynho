@@ -109,7 +109,7 @@ bool obj_construct(RN_METHOD_ARGS)
         *out = block;
         return true;
     }
-    if (klass == L->classes[RN_CLASS] || klass == L->module_class || klass == L->enumerator_class ||
+    if (klass == L->classes[RN_USERDATA] || klass == L->classes[RN_CLASS] || klass == L->module_class || klass == L->enumerator_class ||
         klass == L->classes[RN_NIL] || klass == L->classes[RN_BOOL] ||
         klass == L->false_class || klass == L->classes[RN_INTEGER] ||
         klass == L->classes[RN_FLOAT] || klass == L->classes[RN_SYMBOL])

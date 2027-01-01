@@ -7,6 +7,8 @@ bool rn_reserve(rn_State *L, size_t bytes)
 {
     if (bytes > L->config.memory_limit - L->stats.memory_used && L->spare_arrays)
         rn_release_spares(L);
+    if (bytes > L->config.memory_limit - L->stats.memory_used && L->shapes)
+        rn_shapes_free(L);
     if (bytes > L->config.memory_limit - L->stats.memory_used)
         return rn_fail(L, RN_MEMORY, "memory limit exceeded");
     L->stats.memory_used += bytes;

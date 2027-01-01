@@ -42,7 +42,7 @@ bool rn_invoke_native(rn_State *L, rn_CFunction fn, int argc, const Value *argv,
     return L->status == RN_OK;
 }
 
-static bool begin_call(rn_State *L) {
+bool rn_begin_call(rn_State *L) {
     if (L->writing) return rn_fail(L, RN_API, "writer cannot reenter its state");
     rn_clearerror(L);
     if (L->status != RN_OK) return false;
@@ -57,7 +57,7 @@ static bool begin_call(rn_State *L) {
 
 rn_Status rn_loadbuffer(rn_State *L, const char *source, size_t len, const char *name) {
     if (!L) return RN_API;
-    if (!begin_call(L)) return L->status;
+    if (!rn_begin_call(L)) return L->status;
     size_t top = L->top;
     if (!source) rn_fail(L, RN_API, "null source");
     else if (len > RN_SOURCE_MAX) rn_fail(L, RN_LIMIT, "source size limit exceeded");
@@ -92,7 +92,7 @@ static bool invoke(rn_State *L, Value fn, int nargs, const Value *args, Value *o
 
 static rn_Status call(rn_State *L, const char *method, bool send, int nargs, bool keywords) {
     if (!L) return RN_API;
-    if (!begin_call(L)) return L->status;
+    if (!rn_begin_call(L)) return L->status;
     if (nargs < (keywords ? 1 : 0) || nargs >= rn_gettop(L) || (send && (!method || !*method))) {
         rn_fail(L, RN_API, "invalid call arguments");
     } else {

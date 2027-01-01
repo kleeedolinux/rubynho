@@ -9,22 +9,28 @@
 extern "C" {
 #endif
 
-#define RN_VERSION "0.2.0"
+#define RN_VERSION "0.3.0"
 typedef struct rn_State rn_State;
 typedef enum {
     RN_OK, RN_SYNTAX, RN_RUNTIME, RN_TYPE, RN_ARGUMENT, RN_NAME,
-    RN_RANGE, RN_ZERO_DIVISION, RN_LIMIT, RN_MEMORY, RN_API, RN_KEY, RN_INDEX
+    RN_RANGE, RN_ZERO_DIVISION, RN_LIMIT, RN_MEMORY, RN_API, RN_KEY, RN_INDEX, RN_BYTECODE
 } rn_Status;
 typedef enum {
     RN_NONE = -1, RN_NIL, RN_BOOL, RN_INTEGER, RN_FLOAT, RN_STRING,
     RN_SYMBOL, RN_ARRAY, RN_HASH, RN_RANGE_VALUE, RN_CLASS, RN_OBJECT,
-    RN_FUNCTION, RN_NATIVE, RN_PROC, RN_BIGINT, RN_ENV
+    RN_FUNCTION, RN_NATIVE, RN_PROC, RN_BIGINT, RN_ENV, RN_USERDATA
 } rn_Type;
 
 /* Callbacks see their own arguments from index 1. Return 0 or 1 results, or rn_error(). */
 typedef int (*rn_CFunction)(rn_State *L);
 /* The writer borrows its bytes until return and must not reenter the state. */
 typedef void (*rn_Writer)(void *data, const char *bytes, size_t length);
+typedef bool (*rn_DumpWriter)(void *data, const void *bytes, size_t len);
+/* Descriptors must outlive their instances. Never reenter from a finalizer. */
+typedef struct {
+    const char *name;
+    void (*finalize)(void *payload, size_t size);
+} rn_UserType;
 /* Initialize with rn_default_config(). Zero limits select the defaults.
  * A null writer discards output. Context pointers remain host-owned. */
 typedef struct {
@@ -41,6 +47,8 @@ typedef struct {
 typedef struct {
     size_t memory_used, peak_memory, collections;
     uint64_t instructions, jit_compiles, jit_entries, jit_exits, jit_native_entries;
+    uint64_t cache_hits, cache_misses, shape_hits, shape_count, specialized_ops;
+    uint64_t gc_steps, gc_max_step;
 } rn_Stats;
 
 /* Each state is isolated. Use it from one thread at a time. */
@@ -48,6 +56,11 @@ rn_Config rn_default_config(void);
 rn_State *rn_newstate(const rn_Config *config);
 rn_State *rn_open(void);
 void *rn_userdata(const rn_State *L);
+/* VM-owned full userdata, distinct from the host context. */
+void *rn_newuserdata(rn_State *L, size_t size, const rn_UserType *type);
+void *rn_touserdata(const rn_State *L, int index, const rn_UserType *type);
+size_t rn_userdatasize(const rn_State *L, int index);
+bool rn_checkuserdata(rn_State *L, int index, const rn_UserType *type, void **out);
 void rn_close(rn_State *L);
 void rn_gc(rn_State *L);
 rn_Stats rn_stats(const rn_State *L);
@@ -67,6 +80,9 @@ int rn_error(rn_State *L, const char *message);
  * rn_callmethod takes a receiver in place of the callable. */
 rn_Status rn_loadbuffer(rn_State *L, const char *source, size_t len, const char *name);
 rn_Status rn_loadstring(rn_State *L, const char *source);
+/* Dump without popping. Only load trusted bytecode from a compatible build. */
+bool rn_dump(rn_State *L, int index, rn_DumpWriter writer, void *data);
+rn_Status rn_loadbytecode(rn_State *L, const void *bytes, size_t len);
 rn_Status rn_pcall(rn_State *L, int nargs);
 rn_Status rn_eval(rn_State *L, const char *source);
 rn_Status rn_evalbuffer(rn_State *L, const char *source, size_t len, const char *name);

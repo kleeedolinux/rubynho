@@ -13,7 +13,7 @@ const char *rn_typename(rn_Type type) {
         [RN_ARRAY] = "array", [RN_HASH] = "hash", [RN_RANGE_VALUE] = "range",
         [RN_CLASS] = "class", [RN_OBJECT] = "object", [RN_FUNCTION] = "function",
         [RN_NATIVE] = "native", [RN_PROC] = "proc", [RN_BIGINT] = "bigint",
-        [RN_ENV] = "environment"
+        [RN_ENV] = "environment", [RN_USERDATA] = "userdata"
     };
     if ((unsigned)type >= sizeof names / sizeof names[0]) return "none";
     return names[type];

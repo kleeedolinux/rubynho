@@ -49,21 +49,22 @@ rn_State *rn_open(void) { return rn_newstate(NULL); }
 
 void rn_close(rn_State *L)
 {
-    if (!L || L->busy || L->frame || L->depth) return;
+    if (!L || L->busy || L->frame || L->depth || L->finalizing || L->writing) return;
     rn_destroy_heap(L);
+    rn_shapes_free(L);
     free(L->stack);
     free(L);
 }
 
 rn_Stats rn_stats(const rn_State *L) { return L ? L->stats : (rn_Stats){0}; }
-void rn_setjit(rn_State *L, bool enabled) { if (L) L->config.jit = enabled; }
+void rn_setjit(rn_State *L, bool enabled) { if (L && !L->finalizing) L->config.jit = enabled; }
 rn_Status rn_status(const rn_State *L) { return L ? L->status : RN_API; }
 const char *rn_lasterror(const rn_State *L) { return L ? L->error : "null state"; }
 
 void rn_clearerror(rn_State *L)
 {
-    if (!L) return;
-    if ((L->busy || L->frame) && (L->status == RN_LIMIT || L->status == RN_MEMORY)) return;
+    if (!L || L->finalizing) return;
+    if ((L->busy || L->frame) && (L->status == RN_LIMIT || L->status == RN_MEMORY || L->status == RN_BYTECODE)) return;
     L->status = RN_OK;
     L->error[0] = '\0';
     L->message_offset = 0;

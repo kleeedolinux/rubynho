@@ -94,7 +94,7 @@ bool rn_init_classes(rn_State *L)
         [RN_STRING] = "String", [RN_SYMBOL] = "Symbol",
         [RN_ARRAY] = "Array", [RN_HASH] = "Hash",
         [RN_RANGE_VALUE] = "Range", [RN_CLASS] = "Class",
-        [RN_PROC] = "Proc"
+        [RN_PROC] = "Proc", [RN_USERDATA] = "Userdata"
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
         if (!names[i]) continue;
@@ -145,6 +145,6 @@ Class *rn_class_of(rn_State *L, Value v)
     if (v.type == RN_OBJECT) return v.as.instance->klass;
     if (v.type == RN_BOOL && !v.as.boolean) return L->false_class;
     if (v.type == RN_CLASS && v.as.klass->module) return L->module_class;
-    if ((unsigned)v.type > RN_ENV) return L->object_class;
+    if ((unsigned)v.type > RN_USERDATA) return L->object_class;
     return L->classes[v.type];
 }

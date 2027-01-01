@@ -1,0 +1,90 @@
+# Native objects in Rubynho
+
+Use `rn_newuserdata` when Ruby should hold a host object and control its
+lifetime. Each value owns an inline, zero-filled byte region charged to the
+state's memory limit. A static `rn_UserType` descriptor identifies the payload
+and optionally supplies a finalizer. The separate `rn_userdata(L)` accessor
+returns the host context supplied in `rn_Config`.
+
+Ruby sees an opaque `Userdata` object. Scripts can hold the object and pass
+it to callbacks. Only a host can allocate its payload. Inspection displays
+`#<Userdata>` and keeps the bytes and address private.
+
+## C11 example
+
+This host passes a 2D point through Ruby to a native callback. The callback
+checks the descriptor and byte count before reading the struct.
+
+```c
+#include "rubynho.h"
+#include <stdio.h>
+
+typedef struct { double x, y; } Point;
+static const rn_UserType point_type = {"Point", NULL};
+
+static int length_squared(rn_State *L) {
+    void *bytes;
+    if (rn_gettop(L) != 1) return rn_error(L, "expected one point");
+    if (!rn_checkuserdata(L, 1, &point_type, &bytes)) return -1;
+    if (rn_userdatasize(L, 1) != sizeof(Point))
+        return rn_error(L, "invalid point size");
+    const Point *p = bytes;
+    return rn_pushnumber(L, p->x * p->x + p->y * p->y) ? 1 : -1;
+}
+
+int main(void) {
+    rn_State *L = rn_open();
+    if (!L) return 1;
+    Point *point = rn_newuserdata(L, sizeof(Point), &point_type);
+    if (point) *point = (Point){3, 4};
+    bool ok = point && rn_setglobal(L, "$origin")
+        && rn_register(L, "length_squared", length_squared)
+        && rn_eval(L, "length_squared($origin)") == RN_OK;
+    if (ok) printf("%.0f\n", rn_tonumber(L, -1));
+    else fprintf(stderr, "%s\n", rn_lasterror(L));
+    rn_close(L);
+    return ok ? 0 : 1;
+}
+```
+
+Save the example as `point.c`. These commands build the library and run the
+C and C++ examples, which print `25` and `42` respectively.
+
+```sh
+make
+cc -std=c11 -Iinclude point.c build/librubynho.a -lm -o build/point
+./build/point
+c++ -std=c++17 -Iinclude examples/userdata.cpp build/librubynho.a -lm -o build/counter
+./build/counter
+```
+
+## Ownership and checks
+
+- `rn_newuserdata(L, size, &type)` pushes a value and returns its address.
+  Failure leaves the stack unchanged and returns `NULL`. A zero-byte value
+  has a distinct address but no accessible payload bytes.
+- Compare descriptors by address. Two descriptors with the same name still
+  denote different types. Use one immutable descriptor per layout and keep
+  it and its finalizer code alive until every associated state has closed.
+- `rn_touserdata` returns `NULL` for a missing or mismatched value.
+  `rn_checkuserdata` reports `RN_TYPE` on mismatch and leaves its destination
+  untouched. `rn_userdatasize` reports zero for other values as well as empty
+  userdata. Check the descriptor before using the byte count.
+- The pointer stays stable while the value remains reachable. A stack slot,
+  global, Ruby object or [host reference](api.md#keeping-values-across-calls)
+  can keep it alive. The collector ignores pointers embedded in raw bytes.
+  Charge any external resources separately in the host.
+
+## Finalization and C++17
+
+If a descriptor has a finalizer, Rubynho calls it once with the payload and
+its original byte count during reclamation or state shutdown. The storage
+belongs to Rubynho. Release only the resources owned by your payload.
+Finalizers must return normally, avoid entering the state and avoid relying
+on any ordering among collected objects.
+
+[The C++ counter](../examples/userdata.cpp) constructs its object immediately
+using placement new, then explicitly runs the destructor in the finalizer.
+Use a nonthrowing constructor and destructor. Never let an exception cross a
+C callback boundary. Inline storage supports alignment up to `max_align_t`.
+Store a managed host pointer for types that require stronger alignment.

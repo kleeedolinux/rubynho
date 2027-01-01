@@ -119,6 +119,9 @@ static void destroy(rn_State *L, Obj *o)
         rn_resize(L, f->constants, f->const_capacity * sizeof(Value), 0);
         break;
     }
+    case RN_USERDATA:
+        rn_finalize_userdata(L, o);
+        break;
     case RN_BIGINT:
         rn_big_free(L, (BigInt *)o);
         break;
@@ -149,7 +152,7 @@ static void collect_heap(rn_State *L, bool automatic)
 {
     if (!L || L->writing || L->initializing) return;
     rn_release_spares(L);
-    memset(L->dispatch, 0, sizeof L->dispatch);
+    rn_invalidate_dispatch(L);
     gc_values(L, L->stack, L->top);
     for (Frame *f = L->frame; f; f = f->prev) {
         mark(L, f->fn);
@@ -167,7 +170,7 @@ static void collect_heap(rn_State *L, bool automatic)
     mark(L, L->module_class);
     mark(L, L->enumerator_class);
     mark(L, L->exception_class);
-    for (unsigned i = 0; i <= RN_ENV; i++) mark(L, L->classes[i]);
+    for (unsigned i = 0; i <= RN_USERDATA; i++) mark(L, L->classes[i]);
     visit(L, L->main);
     visit(L, L->pending_exception);
     visit(L, L->unwind_target);

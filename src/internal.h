@@ -89,7 +89,7 @@ typedef struct { Value key, value; uint64_t hash; } Entry;
 struct Hash { Obj obj; size_t len, cap; Entry *entries; uint32_t *slots; Array *defaults; };
 struct Range { Obj obj; Value start, end; bool exclusive; };
 struct Class { Obj obj; String *name; Class *super, *origin, *outer; Hash *methods, *singleton, *constants, *ivars, *classvars; bool module, included; };
-struct Instance { Obj obj; Class *klass; Hash *ivars, *singleton; };
+struct Instance { Obj obj; Class *klass; Hash *ivars, *singleton; uint32_t shape; };
 typedef struct {
     Instance instance;
     Value source, stride, parameter;
@@ -128,6 +128,12 @@ typedef struct {
     Value method;
 } DispatchEntry;
 
+typedef struct {
+    const Function *fn;
+    size_t pc;
+    DispatchEntry entry;
+} CallSite;
+
 struct rn_State {
     rn_Config config;
     rn_Stats stats;
@@ -140,12 +146,12 @@ struct rn_State {
     size_t output_used;
     uint64_t remaining;
     atomic_bool interrupted;
-    bool initializing, writing, callback_keywords;
+    bool initializing, writing, callback_keywords, finalizing;
     Obj *objects, *gray, *spare_arrays;
     size_t gc_threshold;
     Hash *globals, *constants, *natives, *registry;
     int64_t next_ref;
-    Class *enumerator_class, *module_class, *exception_class, *false_class, *object_class, *classes[RN_ENV+1];
+    Class *enumerator_class, *module_class, *exception_class, *false_class, *object_class, *classes[RN_USERDATA+1];
     Value main, unwind_target, unwind_value;
     /* A keyword argument belongs to a call, never to the underlying Hash.
      * The caller keeps this slot rooted until dispatch returns. */
@@ -153,7 +159,19 @@ struct rn_State {
     Value pending_exception;
     size_t message_offset;
     DispatchEntry dispatch[8];
+    CallSite sites[16];
+    struct ShapeTable *shapes;
 };
+
+static inline void rn_invalidate_dispatch(rn_State *L) {
+    memset(L->dispatch, 0, sizeof L->dispatch);
+    memset(L->sites, 0, sizeof L->sites);
+}
+void rn_shapes_free(rn_State *L);
+Value *rn_shape_slot(rn_State *L, Value self, String *name);
+void rn_finalize_userdata(rn_State *L, Obj *o);
+bool rn_begin_call(rn_State *L);
+bool rn_verify_bytecode(rn_State *L, const Function *fn);
 
 /* Root: memory, GC, state, sandbox. NULL returned on error with L->status set.
  * rn_alloc_obj zero-initializes. rn_resize uses exact old/new byte sizes.
