@@ -1,7 +1,7 @@
 # Bytecode specialization in the interpreter
 
-The interpreter combines short instruction sequences when it sees integer
-operands at runtime. This works from the first execution, including with
+The interpreter combines short instruction sequences when it sees small
+Integer or Float operands. This works from the first execution, including with
 `--no-jit`. It uses the original bytecode and allocates no code cache.
 A function can therefore run on integers, switch to other Ruby values,
 and be serialized without changing any instruction.
@@ -15,13 +15,13 @@ in the same dispatch.
 | `sum += i` as a statement | Store the result and discard the expression value |
 | `if i < limit` | Consume the boolean and select the next instruction |
 
-For a call like `step(n - 1)`, loading `self` can also compute the integer
+For a call like `step(n - 1)`, loading `self` can also compute the numeric
 argument. The VM reserves the original three stack slots before combining
 the loads and arithmetic. The send still checks the current method.
 
 The checks cover operand types, local and constant indices, lexical depth,
-flags, instruction bounds and the original stack peak. Signed division
-and remainder use Ruby's floor convention. Overflow, division by zero
+flags, instruction bounds and the original stack peak. Signed integer division
+and remainder use Ruby's floor convention. Integer overflow, division by zero
 and unsupported operations fall back to the ordinary VM.
 Taken jumps unwind rescue handlers as usual.
 
@@ -35,6 +35,25 @@ A direct assignment statement such as `previous = current` can combine
 the local load, store and discard for any value type. The VM preserves
 the original stack requirement and the incremental GC write barrier.
 The store and discard contribute two specialized instructions.
+
+## Floating point
+
+For `x += dx` or `if x < limit`, either operand can be a Float.
+The VM specializes addition, subtraction, multiplication, division and
+comparisons. The same type checks apply to arithmetic on the operand
+stack. A mixed comparison with an integer outside the range from
+`-2**53` to `2**53` uses the exact numeric comparator. This preserves
+`9007199254740993 > 9007199254740992.0`.
+
+The ordinary division code handles both signs of zero, including
+`1.0 / -0.0`. A comparison with NaN follows Ruby's unordered rules,
+so `<=>` returns `nil`. Remainders, powers and heap integers also use
+the general numeric implementation.
+
+The [floating point tests](../tests/vm/float_ops.c) compare the local
+and stack paths with ordinary arithmetic, including signed zero,
+infinities, NaN and precision boundaries. They check each work budget
+through a mixed update and comparison, including an exhausted stack.
 
 ## Observing specialization
 

@@ -2,17 +2,14 @@
 #include "../numeric/small.h"
 #include "object/cache.h"
 #include "object/shapes.h"
+#include "specialize.h"
+#include "builtins.h"
 
 static inline bool rn_vm_binary(rn_State *L, Op op, Value a, Value b, Value *out)
 {
-    if (a.type == RN_INTEGER && b.type == RN_INTEGER &&
-        num_small(op, a.as.i, b.as.i, out))
-        return true;
+    if (vm_numeric_binary(op, a, b, out)) return true;
     return rn_binary(L, op, a, b, out);
 }
-
-#include "specialize.h"
-#include "builtins.h"
 
 /* Locals live at stable addresses. Only a lexical reference crosses an
  * environment boundary. The compiler places every captured scope on heap. */
@@ -103,15 +100,15 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
         case OP_FALSE: result = rn_bool(false); goto push;
         case OP_TRUE: result = rn_bool(true); goto push;
         case OP_SELF: {
-            /* A call such as step(n - 1) first pushes self and then an
-             * integer argument. Reserve space for both original operands. */
+            /* A call such as step(n - 1) first pushes self and then a
+             * numeric argument. Reserve space for both original operands. */
             const Insn *arg = fn->code + pc;
             if (fn->count - pc >= 3 && arg->op == OP_GET_LOCAL &&
                 !arg->b && !arg->flags && arg->a < fn->locals &&
                 top <= RN_STACK_MAX - 3 && L->remaining >= 3 &&
                 L->stats.memory_used < L->gc_threshold) {
                 result = locals[arg->a];
-                if (result.type == RN_INTEGER && integer_pair(fn, locals, pc + 1, &result)) {
+                if (numeric_pair(fn, locals, pc + 1, &result)) {
                     if (!special_group(L, f, arg, 3, NULL, result)) return false;
                     stack[top] = f->self;
                     stack[top + 1] = result;
@@ -195,8 +192,7 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                         goto failed;
                     continue;
                 }
-                if (result.type != RN_INTEGER || top > RN_STACK_MAX - 2 ||
-                    !integer_pair(fn, locals, pc, &result)) goto push;
+                if (top > RN_STACK_MAX - 2 || !numeric_pair(fn, locals, pc, &result)) goto push;
                 if (left >= 3 && !pair[2].flags && !pair[2].b) {
                     const Insn next = pair[2];
                     if (next.op == OP_SET_LOCAL && next.a < fn->locals &&
