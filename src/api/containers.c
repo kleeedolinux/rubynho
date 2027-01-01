@@ -60,26 +60,42 @@ bool rn_seti(rn_State *L, int index, int64_t key) {
     return true;
 }
 
-bool rn_getfield(rn_State *L, int index, const char *key) {
+static bool get_field(rn_State *L, int index, const char *key, rn_Type type) {
     if (!rn_api_ready(L)) return false;
     if (!key) return rn_fail(L, RN_API, "null field name");
     const Value *v = container(L, index, false);
     if (!v) return false;
     if (L->top >= RN_STACK_MAX) return rn_fail(L, RN_LIMIT, "stack limit exceeded");
     Value result = rn_nil();
-    rn_hash_find_bytes(v->as.hash, key, strlen(key), RN_STRING, &result);
+    rn_hash_find_bytes(v->as.hash, key, strlen(key), type, &result);
     return rn_api_push(L, result);
 }
 
-bool rn_setfield(rn_State *L, int index, const char *key) {
+static bool set_field(rn_State *L, int index, const char *key, rn_Type type) {
     if (!rn_api_ready(L)) return false;
     if (!key) return rn_fail(L, RN_API, "null field name");
     const Value *v = container(L, index, false);
     if (!v) return false;
-    Value name = rn_str(L, key, strlen(key));
-    if (name.type != RN_STRING || !rn_hash_set(L, v->as.hash, name, L->stack[L->top - 1]))
+    Value name = type == RN_SYMBOL ? rn_symbol(L, key, strlen(key)) : rn_str(L, key, strlen(key));
+    if (name.type != type || !rn_hash_set(L, v->as.hash, name, L->stack[L->top - 1]))
         return false;
     --L->top;
     rn_safepoint(L);
     return true;
+}
+
+bool rn_getfield(rn_State *L, int index, const char *key) {
+    return get_field(L, index, key, RN_STRING);
+}
+
+bool rn_setfield(rn_State *L, int index, const char *key) {
+    return set_field(L, index, key, RN_STRING);
+}
+
+bool rn_getkeyword(rn_State *L, int index, const char *key) {
+    return get_field(L, index, key, RN_SYMBOL);
+}
+
+bool rn_setkeyword(rn_State *L, int index, const char *key) {
+    return set_field(L, index, key, RN_SYMBOL);
 }

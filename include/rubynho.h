@@ -71,6 +71,12 @@ rn_Status rn_pcall(rn_State *L, int nargs);
 rn_Status rn_eval(rn_State *L, const char *source);
 rn_Status rn_evalbuffer(rn_State *L, const char *source, size_t len, const char *name);
 rn_Status rn_callmethod(rn_State *L, const char *name, int nargs);
+/* The keyword variants count a final Hash in nargs and pass it as **hash.
+ * An empty hash contributes no arguments. Other calls keep hashes positional.
+ * rn_haskeywords reports how the current C callback was entered. */
+rn_Status rn_pcallkw(rn_State *L, int nargs);
+rn_Status rn_callmethodkw(rn_State *L, const char *name, int nargs);
+bool rn_haskeywords(const rn_State *L);
 
 /* Indices start at 1. The topmost slot is -1. rn_settop(L, 0) clears the
  * visible frame. Failure of a boolean mutation leaves stack height unchanged. */
@@ -127,6 +133,9 @@ bool rn_geti(rn_State *L, int index, int64_t key);
 bool rn_seti(rn_State *L, int index, int64_t key);
 bool rn_getfield(rn_State *L, int index, const char *key);
 bool rn_setfield(rn_State *L, int index, const char *key);
+/* Symbol-keyed hash fields, including named Ruby keyword arguments. */
+bool rn_getkeyword(rn_State *L, int index, const char *key);
+bool rn_setkeyword(rn_State *L, int index, const char *key);
 
 #ifdef __cplusplus
 }

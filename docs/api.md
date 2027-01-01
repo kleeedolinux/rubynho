@@ -52,6 +52,35 @@ The buffer variants take a byte count and source name for diagnostics. The
 input need only remain valid during compilation. Embedded NUL bytes in source
 are errors. Use `rn_pushlstring(L, bytes, len)` to pass binary **data**.
 
+## Passing Ruby keywords
+
+Use `rn_pcallkw` for a callable or `rn_callmethodkw` for a method. Include
+the final hash in the argument count. These calls unpack it like Ruby's
+`**options`, so an empty hash contributes no arguments. A missing slot is
+an API error. Passing another type in the final argument slot consumes
+the call operands and returns `RN_TYPE`. The ordinary calls pass every
+hash as a positional argument.
+
+```c
+/* Equivalent to calling the lambda with (6, scale: 7). */
+bool scale(rn_State *L) {
+    int base = rn_gettop(L);
+    if (rn_eval(L, "->(n, scale:) { n * scale }") == RN_OK &&
+        rn_pushinteger(L, 6) && rn_newhash(L) &&
+        rn_pushinteger(L, 7) && rn_setkeyword(L, -2, "scale") &&
+        rn_pcallkw(L, 2) == RN_OK)
+        return true;  /* 42 is now on top */
+    rn_settop(L, base);
+    return false;
+}
+```
+
+Use `rn_setkeyword` and `rn_getkeyword` for symbol keys such as `:scale`.
+The corresponding field functions use string keys such as `"scale"`.
+Both can coexist in one hash. Inside a C callback, `rn_haskeywords(L)`
+reports whether the final incoming argument holds keywords. Check this
+before changing the stack. Nested callbacks each see their own flag.
+
 ## Reading values
 
 - `rn_type` returns `RN_NONE` for an absent slot and `RN_NIL` for Ruby nil.

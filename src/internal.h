@@ -140,7 +140,7 @@ struct rn_State {
     size_t output_used;
     uint64_t remaining;
     atomic_bool interrupted;
-    bool initializing, writing;
+    bool initializing, writing, callback_keywords;
     Obj *objects, *gray;
     size_t gc_threshold;
     Hash *globals, *constants, *natives, *registry;

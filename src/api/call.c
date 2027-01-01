@@ -27,7 +27,10 @@ bool rn_invoke_native(rn_State *L, rn_CFunction fn, int argc, const Value *argv,
     if (argc) memmove(L->stack + top, argv, (size_t)argc * sizeof(Value));
     L->base = top;
     L->top += (size_t)argc;
+    bool previous = L->callback_keywords;
+    L->callback_keywords = argc && L->keyword_slot == &argv[argc - 1];
     int results = fn(L);
+    L->callback_keywords = previous;
     if (L->status == RN_OK) {
         if (results == 0) *out = rn_nil();
         else if (results == 1 && L->top > top) *out = L->stack[L->top - 1];
@@ -87,16 +90,25 @@ static bool invoke(rn_State *L, Value fn, int nargs, const Value *args, Value *o
     }
 }
 
-static rn_Status call(rn_State *L, const char *method, bool send, int nargs) {
+static rn_Status call(rn_State *L, const char *method, bool send, int nargs, bool keywords) {
     if (!L) return RN_API;
     if (!begin_call(L)) return L->status;
-    if (nargs < 0 || nargs >= rn_gettop(L) || (send && (!method || !*method))) {
+    if (nargs < (keywords ? 1 : 0) || nargs >= rn_gettop(L) || (send && (!method || !*method))) {
         rn_fail(L, RN_API, "invalid call arguments");
     } else {
         size_t pos = L->top - (size_t)nargs - 1;
         Value target = L->stack[pos], result = rn_nil();
         const Value *args = L->stack + pos + 1;
         bool ok = rn_charge(L, 0);
+        const Value *saved = L->keyword_slot;
+        L->keyword_slot = NULL;
+        if (ok && keywords) {
+            const Value *last = &args[nargs - 1];
+            if (last->type != RN_HASH)
+                ok = rn_fail(L, RN_TYPE, "expected a final Hash for keyword arguments");
+            else if (last->as.hash->len) L->keyword_slot = last;
+            else --nargs;
+        }
         if (ok && send) {
             /* Method names allocated here need a root during nested Ruby calls. */
             String *name = rn_string(L, method, strlen(method));
@@ -105,6 +117,7 @@ static rn_Status call(rn_State *L, const char *method, bool send, int nargs) {
         } else if (ok) {
             ok = invoke(L, target, nargs, args, &result);
         }
+        L->keyword_slot = saved;
         L->top = pos;
         if (!ok && L->status == RN_OK) rn_fail(L, RN_RUNTIME, "call failed");
         if (ok && L->status == RN_OK) rn_push(L, result);
@@ -114,11 +127,23 @@ static rn_Status call(rn_State *L, const char *method, bool send, int nargs) {
 }
 
 rn_Status rn_pcall(rn_State *L, int nargs) {
-    return call(L, NULL, false, nargs);
+    return call(L, NULL, false, nargs, false);
 }
 
 rn_Status rn_callmethod(rn_State *L, const char *name, int nargs) {
-    return call(L, name, true, nargs);
+    return call(L, name, true, nargs, false);
+}
+
+rn_Status rn_pcallkw(rn_State *L, int nargs) {
+    return call(L, NULL, false, nargs, true);
+}
+
+rn_Status rn_callmethodkw(rn_State *L, const char *name, int nargs) {
+    return call(L, name, true, nargs, true);
+}
+
+bool rn_haskeywords(const rn_State *L) {
+    return L && L->callback_keywords;
 }
 
 rn_Status rn_evalbuffer(rn_State *L, const char *source, size_t len, const char *name) {
