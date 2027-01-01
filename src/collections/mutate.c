@@ -93,6 +93,48 @@ static bool delete_value(rn_State *L, Array *a, Value target, Value block, Value
     return true;
 }
 
+static void reverse_span(Value *items, size_t count)
+{
+    for (size_t i = 0; i < count / 2; ++i) {
+        size_t j = count - i - 1;
+        Value value = items[i];
+        items[i] = items[j];
+        items[j] = value;
+    }
+}
+
+static bool rotate_array(rn_State *L, Array *a, int argc, const Value *argv,
+                         bool inplace, Value *out)
+{
+    if (argc > 1) return rn_fail(L, RN_ARGUMENT, "expected zero or one argument");
+    int64_t offset = 1;
+    if (argc && !col_as_index(L, argv[0], &offset)) return false;
+    if (a->len) {
+        offset %= (int64_t)a->len;
+        if (offset < 0) offset += (int64_t)a->len;
+    } else offset = 0;
+    size_t first = (size_t)offset, second = a->len - first;
+    if (inplace) {
+        if (first) {
+            if (!rn_charge(L, a->len)) return false;
+            rn_gc_before_bulk(L, &a->obj);
+            reverse_span(a->items, first);
+            reverse_span(a->items + first, second);
+            reverse_span(a->items, a->len);
+        }
+        *out = rn_obj(RN_ARRAY, a);
+    } else {
+        if (!rn_charge(L, a->len)) return false;
+        Array *result = rn_array(L, a->len);
+        if (!result) return false;
+        if (second) memcpy(result->items, a->items + first, second * sizeof(Value));
+        if (first) memcpy(result->items + second, a->items, first * sizeof(Value));
+        result->len = a->len;
+        *out = rn_obj(RN_ARRAY, result);
+    }
+    return true;
+}
+
 bool col_mutate(RN_METHOD_ARGS)
 {
     Array *a = recv.as.array;
@@ -157,12 +199,9 @@ bool col_mutate(RN_METHOD_ARGS)
         if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
         if (!rn_charge(L, a->len)) return false;
         rn_gc_before_bulk(L, &a->obj);
-        for (size_t i = 0; i < a->len / 2; ++i) {
-            size_t j = a->len - 1 - i;
-            Value tmp = a->items[i];
-            a->items[i] = a->items[j];
-            a->items[j] = tmp;
-        }
+        reverse_span(a->items, a->len);
+    } else if (rn_name_is(name, "rotate") || rn_name_is(name, "rotate!")) {
+        return rotate_array(L, a, argc, argv, name->data[name->len - 1] == '!', out);
     } else return false;
     *out = recv;
     return true;

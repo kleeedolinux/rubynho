@@ -96,6 +96,7 @@ bool rn_collection_method(RN_METHOD_ARGS)
         if (ok) *out = rn_bool(same);
         return ok;
     }
+    TRY(col_lookup_method);
     if (array) {
         if (rn_name_is(name, "include?") || rn_name_is(name, "member?")) {
             if (argc != 1) return rn_fail(L, RN_ARGUMENT, "expected one argument");

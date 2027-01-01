@@ -33,7 +33,8 @@ static bool known(rn_State *L, Value recv, String *key, bool priv)
     if (rn_isstr(recv) && listed(key, "length size empty? to_sym intern dup clone [] upcase downcase succ next"))
         return true;
     if ((recv.type == RN_ARRAY || recv.type == RN_HASH) &&
-        listed(key, "[] []= length empty? fetch dig delete clear dup clone")) return true;
+        listed(key, "[] []= length empty? fetch fetch_values dig delete clear dup clone "
+                    "assoc rassoc")) return true;
     switch (recv.type) {
     case RN_INTEGER: case RN_BIGINT:
         return listed(key, "times upto downto succ next pred even? odd? bit_length << >> & | ^ ~");
@@ -43,8 +44,9 @@ static bool known(rn_State *L, Value recv, String *key, bool priv)
         return listed(key, "+ * % << to_str to_i to_f bytesize bytes chars split strip reverse "
                            "include? start_with? end_with? sub gsub freeze frozen? next! succ! upto");
     case RN_SYMBOL: return listed(key, "name id2name");
-    case RN_ARRAY: return listed(key, "push << pop shift unshift join sort reverse last to_ary");
-    case RN_HASH: return listed(key, "keys values key? has_key? each_key each_value to_h to_hash merge");
+    case RN_ARRAY: return listed(key, "push << pop shift unshift join sort reverse last to_ary insert fill rotate rotate!");
+    case RN_HASH: return listed(key, "keys values key? has_key? each_key each_value to_h to_hash merge "
+                                "compact! replace flatten < <= > >=");
     case RN_RANGE_VALUE: return listed(key, "begin end exclude_end? last cover?");
     case RN_PROC: return listed(key, "call [] yield arity lambda? to_proc");
     case RN_CLASS:

@@ -68,10 +68,9 @@ static bool values_at(rn_State *L, const Array *a, int argc, const Value *argv, 
 
 /* Move the tail first. For a self-splice the replacement is the entire
  * original array, so its tail destination lies beyond the original items. */
-static bool splice(rn_State *L, Array *a, size_t pos, size_t remove, Value rhs)
+static bool splice(rn_State *L, Array *a, size_t pos, size_t remove,
+                   const Value *items, size_t insert, bool self)
 {
-    const Array *src = rhs.type == RN_ARRAY ? rhs.as.array : NULL;
-    size_t insert = src ? src->len : 1;
     size_t tail = pos < a->len ? a->len - pos - remove : 0;
     size_t gap = pos > a->len ? pos - a->len : 0;
     if (insert > SIZE_MAX / sizeof(Value) - pos - tail)
@@ -83,7 +82,7 @@ static bool splice(rn_State *L, Array *a, size_t pos, size_t remove, Value rhs)
         memmove(a->items + pos + insert, a->items + pos + remove, tail * sizeof(Value));
     for (size_t i = a->len; i < pos; ++i) a->items[i] = rn_nil();
     if (insert)
-        memmove(a->items + pos, src ? src->items : &rhs, insert * sizeof(Value));
+        memmove(a->items + pos, self ? a->items : items, insert * sizeof(Value));
     a->len = length;
     return true;
 }
@@ -121,7 +120,8 @@ static bool slice(rn_State *L, Array *a, int keys, const Value *argv,
     size_t n = count < available ? (size_t)count : available;
     if (set) {
         *out = argv[keys];
-        return splice(L, a, pos, n, *out);
+        const Array *src = out->type == RN_ARRAY ? out->as.array : NULL;
+        return splice(L, a, pos, n, src ? src->items : out, src ? src->len : 1, src == a);
     }
     if (single) *out = n ? a->items[pos] : rn_nil();
     else if (!copy_slice(L, a, pos, n, out)) return false;
@@ -131,6 +131,59 @@ static bool slice(rn_State *L, Array *a, int keys, const Value *argv,
         rn_gc_before_bulk(L, &a->obj);
         if (tail) memmove(a->items + pos, a->items + pos + n, tail * sizeof(Value));
         a->len -= n;
+    }
+    return true;
+}
+
+/* Ruby extends the array before yielding. A break or raised exception
+ * leaves the tail initialized to nil. Never retain a pointer across a
+ * callback, since it can resize, replace or clear the receiver. */
+static bool fill_array(rn_State *L, Array *a, int argc, const Value *argv, Value block)
+{
+    bool yield = block.type != RN_NIL;
+    if (!yield && !argc) return rn_fail(L, RN_ARGUMENT, "missing fill value");
+    Value value = yield ? rn_nil() : *argv++;
+    if (!yield) --argc;
+    if (argc > 2) return rn_fail(L, RN_ARGUMENT, "too many fill arguments");
+
+    int64_t start = 0;
+    uint64_t count;
+    if (argc == 1 && argv[0].type == RN_RANGE_VALUE) {
+        if (!span(L, a, argv[0].as.range, &start, &count)) return false;
+        if (start < 0) return rn_fail(L, RN_RANGE, "range starts before array");
+    } else {
+        if (argc && argv[0].type != RN_NIL && !col_as_index(L, argv[0], &start))
+            return false;
+        if (start < 0) start += (int64_t)a->len;
+        if (start < 0) start = 0;
+        int64_t length = (int64_t)a->len - start;
+        if (argc == 2 && argv[1].type != RN_NIL && !col_as_index(L, argv[1], &length))
+            return false;
+        if (length < 0) return true;
+        count = (uint64_t)length;
+    }
+    if ((uint64_t)start > SIZE_MAX / sizeof(Value) ||
+        count > SIZE_MAX / sizeof(Value) - (size_t)start)
+        return rn_fail(L, RN_RANGE, "array too large");
+    size_t pos = (size_t)start, end = pos + (size_t)count;
+    size_t gap = pos > a->len ? pos - a->len : 0;
+    if (!rn_charge(L, gap + count) || !col_reserve(L, a, end)) return false;
+    size_t extend = yield ? end : pos;
+    while (a->len < extend) a->items[a->len++] = rn_nil();
+    if (yield) {
+        for (size_t i = pos; i < end; ++i) {
+            Value arg = rn_int((int64_t)i);
+            if (!rn_call_proc(L, block, 1, &arg, &value)) return false;
+            if (i >= a->len) break;
+            rn_gc_preserve(L, a->items[i]);
+            a->items[i] = value;
+        }
+    } else {
+        for (size_t i = pos; i < end; ++i) {
+            if (i < a->len) rn_gc_preserve(L, a->items[i]);
+            a->items[i] = value;
+        }
+        if (end > a->len) a->len = end;
     }
     return true;
 }
@@ -149,6 +202,22 @@ bool col_index(RN_METHOD_ARGS)
     bool set = rn_name_is(name, "[]=");
     bool cut = rn_name_is(name, "slice!");
     if (get || set || cut) return slice(L, a, argc - (set ? 1 : 0), argv, set, cut, out);
+    if (rn_name_is(name, "fill")) {
+        if (!fill_array(L, a, argc, argv, block)) return false;
+        *out = recv;
+        return true;
+    }
+    if (rn_name_is(name, "insert")) {
+        if (!argc) return rn_fail(L, RN_ARGUMENT, "expected an index");
+        if (!col_as_index(L, argv[0], &index)) return false;
+        *out = recv;
+        if (argc == 1) return true;
+        if (index < 0) index += (int64_t)a->len + 1;
+        if (index < 0) return rn_fail(L, RN_INDEX, "index before start of array");
+        if ((uint64_t)index > SIZE_MAX / sizeof(Value))
+            return rn_fail(L, RN_RANGE, "array index too large");
+        return splice(L, a, (size_t)index, 0, argv + 1, (size_t)argc - 1, false);
+    }
     if (rn_name_is(name, "fetch")) {
         if (argc < 1 || argc > 2) return rn_fail(L, RN_ARGUMENT, "expected one or two arguments");
         if (!col_as_index(L, argv[0], &index)) return false;

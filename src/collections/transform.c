@@ -2,11 +2,8 @@
 
 /* Walk nested arrays without recursing on the host stack. A finite level
  * permits revisiting an ancestor, while unrestricted flatten rejects cycles. */
-static bool flatten(rn_State *L, Array *a, Value level, bool bang, Value *out)
+bool col_flatten(rn_State *L, Array *a, int64_t limit, bool bang, Value *out)
 {
-    int64_t limit = -1;
-    if (level.type != RN_NIL && !col_as_index(L, level, &limit)) return false;
-
     if (!rn_charge(L, a->len)) return false;
     size_t prefix = 0;
     if (!limit) prefix = a->len;
@@ -158,7 +155,9 @@ bool col_transform(RN_METHOD_ARGS)
     bool bang = name->len && name->data[name->len - 1] == '!';
     if (rn_name_is(name, "flatten") || rn_name_is(name, "flatten!")) {
         if (argc > 1) return rn_fail(L, RN_ARGUMENT, "expected zero or one argument");
-        return flatten(L, a, argc ? argv[0] : rn_nil(), bang, out);
+        int64_t limit = -1;
+        if (argc && argv[0].type != RN_NIL && !col_as_index(L, argv[0], &limit)) return false;
+        return col_flatten(L, a, limit, bang, out);
     }
     bool pairs = rn_name_is(name, "to_h");
     bool uniq = rn_name_is(name, "uniq") || rn_name_is(name, "uniq!");
