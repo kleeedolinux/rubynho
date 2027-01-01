@@ -101,6 +101,12 @@ dispatch caches, live closures, globals and registered C functions stay
 in their original state. Register required native methods in the target
 state before execution. Rebuild images when the format version changes.
 
+Rubynho 0.6.0 keeps the 0.5.0 instruction set. The portable compiler
+builds alternating object paths from live call sites after loading.
+Field addresses, per-state method Symbols held on the host stack and
+iteration cursors are runtime data. A script that calls a new method
+such as `String#upto` still needs a runtime that implements that method.
+
 ## Pattern instructions added in 0.4.0
 
 The version 1 instruction set now includes `OP_DECONSTRUCT` and

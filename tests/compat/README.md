@@ -60,3 +60,17 @@ A fixed seed generates 2,000 array, range, alternative and hash pattern
 expressions. Each batch runs through Ruby 4, the interpreter and the
 native-enabled VM with one-unit incremental GC steps. These cases compare
 boolean results. The regular fixtures also check bindings and exceptions.
+
+## Generated object loops
+
+```sh
+RUBY4=/path/to/ruby python3 tests/compat/objects.py build/rubynho
+```
+
+This runs 512 loops in batches with a fixed seed. Each loop varies the
+receiver classes, local assignments, integer field updates and iteration
+count. The script compares printed values against CRuby 4, checks the
+instruction total of each batch across all three VM settings and requires
+at least one compiled loop. The focused C test in
+[`tests/jit/polymorphic.c`](../jit/polymorphic.c) checks which loops compile
+and verifies exception messages and visible writes at partial budgets.
