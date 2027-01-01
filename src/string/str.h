@@ -1,0 +1,42 @@
+#ifndef RN_STRING_INTERNAL_H
+#define RN_STRING_INTERNAL_H
+
+#include "internal.h"
+
+typedef struct {
+    char *data;
+    size_t len, cap;
+} StrBuf;
+
+bool sb_add(rn_State *L, StrBuf *buf, const char *s, size_t len);
+void sb_free(rn_State *L, StrBuf *buf);
+bool sb_finish(rn_State *L, StrBuf *buf, Value *out);
+
+size_t rn_u8_next(const char *data, size_t len, uint32_t *cp);
+size_t rn_u8_count(const char *data, size_t len);
+size_t rn_u8_offset(const char *data, size_t len, size_t index);
+size_t rn_u8_encode(uint32_t cp, char out[4]);
+const char *rn_str_find(rn_State *L, const char *s, size_t n, const char *sub, size_t m);
+
+bool rn_str_mutate(RN_METHOD_ARGS);
+bool rn_str_transform(RN_METHOD_ARGS);
+bool rn_str_span(rn_State *L, const String *s, int argc, const Value *argv,
+                 bool insert, bool deleting, size_t *first, size_t *last);
+bool rn_str_slice(RN_METHOD_ARGS);
+bool rn_selector_page(rn_State *L, int argc, const Value *argv, uint32_t base, uint64_t *bits);
+bool rn_str_strip(RN_METHOD_ARGS);
+bool rn_str_case(RN_METHOD_ARGS);
+bool rn_str_search(RN_METHOD_ARGS);
+bool rn_str_split(RN_METHOD_ARGS);
+bool rn_str_emit(rn_State *L, Array *a, Value block, Value item);
+bool rn_str_iter(RN_METHOD_ARGS);
+bool rn_str_convert(RN_METHOD_ARGS);
+bool rn_str_replace(RN_METHOD_ARGS);
+bool rn_str_ops(RN_METHOD_ARGS);
+bool rn_str_percent(RN_METHOD_ARGS);
+size_t rn_str_scan_digits(const char *s, size_t len, int base);
+int rn_str_prefix(char c);
+double rn_str_float_parse(const char *s, size_t len, bool strict_hex);
+String *rn_float_string(rn_State *L, double d);
+
+#endif

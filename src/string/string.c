@@ -1,0 +1,114 @@
+#include "str.h"
+
+static bool encoding(const String *s, bool ascii) {
+    for (size_t i = 0; i < s->len;) {
+        if ((unsigned char)s->data[i] < 128) { ++i; continue; }
+        if (ascii) return false;
+        uint32_t cp;
+        i += rn_u8_next(s->data + i, s->len - i, &cp);
+        if (cp == UINT32_MAX) return false;
+    }
+    return true;
+}
+
+/* Iterators hold byte spans across Ruby calls. Prevent replacement of both
+ * the receiver and the delimiter while those spans are in use. */
+static bool iterate(bool (*fn)(RN_METHOD_ARGS), RN_METHOD_ARGS) {
+    String *s = recv.as.str;
+    String *sep = fn != rn_str_replace && argc && argv[0].type == RN_STRING ? argv[0].as.str : NULL;
+    if (block.type == RN_NIL) return fn(L, recv, name, argc, argv, block, out);
+    ++s->locks;
+    if (sep) ++sep->locks;
+    bool ok = fn(L, recv, name, argc, argv, block, out);
+    if (sep) --sep->locks;
+    --s->locks;
+    return ok;
+}
+
+/* Transform helpers may return the input on a miss. Bang methods use this
+ * signal, while ordinary methods return an independent mutable String. */
+bool rn_str_transform(RN_METHOD_ARGS) {
+    if (rn_str_case(L, recv, name, argc, argv, block, out)) return true;
+    if (L->status != RN_OK || recv.type != RN_STRING) return false;
+    if (rn_str_strip(L, recv, name, argc, argv, block, out)) return true;
+    if (L->status != RN_OK) return false;
+    return iterate(rn_str_replace, L, recv, name, argc, argv, block, out);
+}
+
+static bool string_copy(rn_State *L, const String *s, bool frozen, Value *out) {
+    if (!rn_charge(L, s->len)) return false;
+    *out = rn_str(L, s->data, s->len);
+    if (out->type != RN_STRING) return false;
+    out->as.str->frozen = frozen;
+    return true;
+}
+
+bool rn_string_method(RN_METHOD_ARGS) {
+    if (!rn_isstr(recv)) return false;
+    String *s = recv.as.str;
+    bool symbol = recv.type == RN_SYMBOL;
+    if (rn_name_is(name, "length") || rn_name_is(name, "size")) {
+        if (!rn_charge(L, s->len)) return false;
+        *out = rn_int((int64_t)rn_u8_count(s->data, s->len));
+    } else if (rn_name_is(name, "empty?")) *out = rn_bool(!s->len);
+    else if (!symbol && rn_name_is(name, "bytesize")) *out = rn_int((int64_t)s->len);
+    else if (rn_name_is(name, "freeze")) {
+        if (argc) return rn_fail(L, RN_ARGUMENT, "freeze expects no arguments");
+        if (!symbol) s->frozen = true;
+        *out = recv;
+    } else if (rn_name_is(name, "frozen?")) *out = rn_bool(symbol || s->frozen);
+    else if (rn_name_is(name, "to_s") || (!symbol && rn_name_is(name, "to_str")) ||
+             (symbol && (rn_name_is(name, "name") || rn_name_is(name, "id2name")))) {
+        if (!symbol) *out = recv;
+        else if (!string_copy(L, s, rn_name_is(name, "name"), out)) return false;
+    } else if (rn_name_is(name, "to_sym") || rn_name_is(name, "intern")) {
+        if (symbol) *out = recv;
+        else {
+            if (!rn_charge(L, s->len)) return false;
+            if (!encoding(s, false)) return rn_fail(L, RN_ARGUMENT, "invalid byte sequence in UTF-8");
+            *out = rn_symbol(L, s->data, s->len);
+            if (out->type != RN_SYMBOL) return false;
+            out->as.str->frozen = true;
+        }
+    } else if (rn_name_is(name, "inspect")) {
+        *out = rn_obj(RN_STRING, rn_format(L, recv, true));
+    } else if (!symbol && rn_name_is(name, "ord")) {
+        uint32_t cp;
+        if (!rn_u8_next(s->data, s->len, &cp) || cp == UINT32_MAX)
+            return rn_fail(L, RN_ARGUMENT, "expected a valid nonempty string");
+        *out = rn_int(cp);
+    } else if (!symbol && (rn_name_is(name, "ascii_only?") || rn_name_is(name, "valid_encoding?"))) {
+        if (!rn_charge(L, s->len)) return false;
+        *out = rn_bool(encoding(s, name->data[0] == 'a'));
+    } else if (rn_name_is(name, "dup") || rn_name_is(name, "clone")) {
+        if (symbol) *out = recv;
+        else if (!string_copy(L, s, s->frozen && rn_name_is(name, "clone"), out)) return false;
+    } else if (!symbol && (rn_name_is(name, "+@") || rn_name_is(name, "-@"))) {
+        bool frozen = name->data[0] == '-';
+        if (s->frozen == frozen) *out = recv;
+        else if (!string_copy(L, s, frozen, out)) return false;
+    } else {
+#define TRY_PART(fn) do { \
+            if (fn(L, recv, name, argc, argv, block, out)) return true; \
+            if (L->status != RN_OK) return false; \
+        } while (0)
+        TRY_PART(rn_str_ops);
+        TRY_PART(rn_str_slice);
+        if (!symbol) TRY_PART(rn_str_mutate);
+        if (rn_str_transform(L, recv, name, argc, argv, block, out)) {
+            if (!symbol && out->type == RN_STRING && out->as.str == s)
+                return string_copy(L, s, false, out);
+            return true;
+        }
+        if (L->status != RN_OK) return false;
+        TRY_PART(rn_str_search);
+        if (symbol) return false;
+        TRY_PART(rn_str_convert);
+#undef TRY_PART
+        if (rn_name_is(name, "%")) return rn_str_percent(L, recv, name, argc, argv, block, out);
+        if (rn_name_is(name, "split")) return iterate(rn_str_split, L, recv, name, argc, argv, block, out);
+        return iterate(rn_str_iter, L, recv, name, argc, argv, block, out);
+    }
+    if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
+    return L->status == RN_OK;
+}
