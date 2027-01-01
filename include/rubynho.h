@@ -60,6 +60,12 @@ rn_State *rn_open(void);
 void *rn_userdata(const rn_State *L);
 /* VM-owned full userdata, distinct from the host context. */
 void *rn_newuserdata(rn_State *L, size_t size, const rn_UserType *type);
+/* Optional nil-initialized slots 1..slots, traced with the userdata.
+ * Up to 65535 slots. Get pushes a copy. Set consumes the top on success. */
+void *rn_newuserdatauv(rn_State *L, size_t size, const rn_UserType *type, unsigned slots);
+unsigned rn_uservaluecount(const rn_State *L, int index);
+bool rn_getiuservalue(rn_State *L, int index, unsigned slot);
+bool rn_setiuservalue(rn_State *L, int index, unsigned slot);
 void *rn_touserdata(const rn_State *L, int index, const rn_UserType *type);
 size_t rn_userdatasize(const rn_State *L, int index);
 bool rn_checkuserdata(rn_State *L, int index, const rn_UserType *type, void **out);

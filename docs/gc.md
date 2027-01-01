@@ -66,7 +66,9 @@ One unit snapshots the roots, traces one small object, visits up to 16
 values or eight hash entries in a larger object, changes phase, sweeps
 one object or releases one excess cell in incremental mode. The root
 snapshot includes the stack, live frames, state tables, pending exception
-and unwind values. A partially scanned array or hash can grow between
+and unwind values. [Userdata slots](userdata.md#attaching-ruby-values-to-native-objects)
+use the same 16-value limit as arrays. The collector skips the raw C
+payload. A partially scanned array or hash can grow between
 steps. Its cursor is an index into the current
 storage, with the scan length fixed when that object was first visited.
 

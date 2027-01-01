@@ -1,17 +1,24 @@
 #include "api.h"
+#include "userdata.h"
 
-/* Payload storage follows the header in the same accounted allocation.
- * Keep it untyped so hosts can construct objects with fundamental alignment. */
-typedef struct {
-    _Alignas(max_align_t) Obj obj;
-    const rn_UserType *type;
-    size_t size;
-} Userdata;
+/* The maximum slot count bounds the product and alignment adjustment. */
+_Static_assert(UINT16_MAX <= (SIZE_MAX - sizeof(Userdata) - _Alignof(max_align_t)) / sizeof(Value),
+               "userdata slots must fit size_t");
 
-_Static_assert(sizeof(Userdata) % _Alignof(max_align_t) == 0,
-               "userdata must preserve malloc alignment");
+static size_t slot_bytes(unsigned slots) {
+    size_t align = _Alignof(max_align_t);
+    return ((size_t)slots * sizeof(Value) + align - 1) / align * align;
+}
+
+static void *userdata_payload(Userdata *u) {
+    return (unsigned char *)u + sizeof *u + slot_bytes(u->count);
+}
 
 void *rn_newuserdata(rn_State *L, size_t size, const rn_UserType *type) {
+    return rn_newuserdatauv(L, size, type, 0);
+}
+
+void *rn_newuserdatauv(rn_State *L, size_t size, const rn_UserType *type, unsigned slots) {
     if (!rn_api_ready(L)) return NULL;
     if (!type) {
         rn_fail(L, RN_API, "missing userdata type");
@@ -21,19 +28,26 @@ void *rn_newuserdata(rn_State *L, size_t size, const rn_UserType *type) {
         rn_fail(L, RN_LIMIT, "stack limit exceeded");
         return NULL;
     }
+    if (slots > UINT16_MAX) {
+        rn_fail(L, RN_API, "too many userdata slots");
+        return NULL;
+    }
+    size_t offset = sizeof(Userdata) + slot_bytes(slots);
     /* Even an empty value has a stable address distinct from NULL. */
     size_t bytes = size ? size : 1;
-    if (bytes > UINT32_MAX - sizeof(Userdata) || bytes > SIZE_MAX - sizeof(Userdata)) {
+    if (offset > UINT32_MAX || bytes > UINT32_MAX - offset || bytes > SIZE_MAX - offset) {
         rn_fail(L, RN_MEMORY, "userdata too large");
         return NULL;
     }
-    Userdata *u = rn_alloc_obj(L, RN_USERDATA, sizeof(Userdata) + bytes);
+    Userdata *u = rn_alloc_obj(L, RN_USERDATA, offset + bytes);
     if (!u) return NULL;
-    u->size = size;
+    u->size = (uint32_t)size;
+    u->count = (uint16_t)slots;
+    for (unsigned i = 0; i < slots; ++i) userdata_values(u)[i] = rn_nil();
     if (!rn_api_push(L, rn_obj(RN_USERDATA, u))) return NULL;
     /* Arm the finalizer only for storage successfully returned to the host. */
     u->type = type;
-    return u + 1;
+    return userdata_payload(u);
 }
 
 static Userdata *userdata_at(const rn_State *L, int index) {
@@ -41,9 +55,42 @@ static Userdata *userdata_at(const rn_State *L, int index) {
     return v && v->type == RN_USERDATA ? (Userdata *)v->as.obj : NULL;
 }
 
+unsigned rn_uservaluecount(const rn_State *L, int index) {
+    Userdata *u = userdata_at(L, index);
+    return u ? u->count : 0;
+}
+
+static Value *user_slot(rn_State *L, int index, unsigned slot) {
+    if (!rn_api_ready(L)) return NULL;
+    Userdata *u = userdata_at(L, index);
+    if (!u) {
+        rn_fail(L, RN_TYPE, "expected userdata at index %d", index);
+        return NULL;
+    }
+    if (!slot || slot > u->count) {
+        rn_fail(L, RN_INDEX, "invalid userdata slot %u", slot);
+        return NULL;
+    }
+    return &userdata_values(u)[slot - 1];
+}
+
+bool rn_getiuservalue(rn_State *L, int index, unsigned slot) {
+    Value *v = user_slot(L, index, slot);
+    return v && rn_api_push(L, *v);
+}
+
+bool rn_setiuservalue(rn_State *L, int index, unsigned slot) {
+    Value *v = user_slot(L, index, slot);
+    if (!v) return false;
+    /* Resolving a valid index guarantees at least one visible stack slot. */
+    rn_gc_preserve(L, *v);
+    *v = L->stack[--L->top];
+    return true;
+}
+
 void *rn_touserdata(const rn_State *L, int index, const rn_UserType *type) {
     Userdata *u = userdata_at(L, index);
-    return u && type && u->type == type ? u + 1 : NULL;
+    return u && type && u->type == type ? userdata_payload(u) : NULL;
 }
 
 size_t rn_userdatasize(const rn_State *L, int index) {
@@ -77,7 +124,7 @@ void rn_finalize_userdata(rn_State *L, Obj *obj) {
     L->writing = true;
     L->finalizing = true;
     L->status = RN_API;
-    type->finalize(u + 1, u->size);
+    type->finalize(userdata_payload(u), u->size);
     L->status = status;
     L->finalizing = finalizing;
     L->writing = writing;

@@ -98,6 +98,36 @@ Register methods on the destination state before running a saved scene.
   can keep it alive. The collector ignores pointers embedded in raw bytes.
   Charge any external resources separately in the host.
 
+## Attaching Ruby values to native objects
+
+Use `rn_newuserdatauv` when the lifetime of a Ruby object follows a native
+object. For example, a point can carry its name in a slot without storing
+a pointer to the Ruby string in C.
+
+```c
+Point *p = rn_newuserdatauv(L, sizeof *p, &point_type, 1);
+if (!p) return -1;
+*p = (Point){3, 4};
+if (!rn_pushstring(L, "spawn") || !rn_setiuservalue(L, -2, 1)) return -1;
+return 1;  /* only the point remains on the callback stack */
+```
+
+In a method of this point, `rn_getiuservalue(L, 1, 1)` pushes a copy of
+the name. Slots start at 1 and initially contain `nil`. The count is
+fixed at allocation, up to 65,535. `rn_uservaluecount` returns zero for
+ordinary userdata and for other types. Slot storage counts toward the
+state's memory limit.
+
+The setter resolves the index before popping its value. It pops one
+value only on success. Both accessors report `RN_INDEX` outside the slot
+range and `RN_TYPE` for a missing or non-userdata receiver. Assign `nil`
+to release a slot's reference early.
+
+The collector follows these references only from live userdata. Cycles
+between userdata and Ruby objects can therefore be reclaimed as a group.
+Use `rn_ref` when the host itself needs to keep a value alive independently
+of the userdata. Release that handle explicitly with `rn_unref`.
+
 ## Finalization and C++17
 
 If a descriptor has a finalizer, Rubynho calls it once with the payload and

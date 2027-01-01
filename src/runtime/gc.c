@@ -1,4 +1,5 @@
 #include "spares.h"
+#include "api/userdata.h"
 
 /* The grey list lives in object headers. Collection itself never allocates,
  * including during recovery from a memory limit or on deep cyclic graphs. */
@@ -39,6 +40,9 @@ static void gc_hash_range(rn_State *L, Hash *h, size_t begin, size_t end)
 static void gc_trace(rn_State *L, Obj *o)
 {
     switch (o->type) {
+    case RN_USERDATA:
+        gc_values(L, userdata_values((Userdata *)o), ((Userdata *)o)->count);
+        break;
     case RN_STRING: mark(L, ((String *)o)->storage); break;
     case RN_ARRAY: {
         Array *a = (Array *)o;
@@ -297,6 +301,10 @@ static bool trace_part(rn_State *L, Obj *o)
     const Value *values = NULL;
     size_t count;
     switch (o->type) {
+    case RN_USERDATA:
+        values = userdata_values((Userdata *)o);
+        count = ((Userdata *)o)->count;
+        break;
     case RN_ARRAY:
         values = ((Array *)o)->items;
         count = ((Array *)o)->len;
