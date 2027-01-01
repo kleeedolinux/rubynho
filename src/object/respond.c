@@ -25,9 +25,13 @@ static bool known(rn_State *L, Value recv, String *key, bool priv)
                     "instance_variable_defined?")) return true;
     if (priv && listed(key, "puts print warn p printf format sprintf raise fail loop proc lambda "
                             "block_given? iterator? Array Hash Float Integer String")) return true;
+    if ((recv.type == RN_ARRAY || recv.type == RN_HASH || recv.type == RN_RANGE_VALUE ||
+         (recv.type == RN_OBJECT && recv.as.instance->klass == L->enumerator_class)) &&
+        listed(key, "each map collect inject reduce select reject count find first "
+                    "any? all? sum to_a size min max min_by max_by minmax minmax_by "
+                    "sort sort_by")) return true;
     if ((recv.type == RN_ARRAY || recv.type == RN_HASH || recv.type == RN_RANGE_VALUE) &&
-        listed(key, "each map collect inject reduce select reject count find first include? "
-                    "any? all? sum to_a size")) return true;
+        rn_name_is(key, "include?")) return true;
     if (rn_isnum(recv) && listed(key, "+ - * / % ** -@ abs round floor ceil truncate step "
                                       "negative? positive? zero? to_f to_i < <= > >=")) return true;
     if (rn_isstr(recv) && listed(key, "length size empty? to_sym intern dup clone [] slice "

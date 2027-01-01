@@ -1,6 +1,7 @@
 #include "sequence.h"
 #include "numeric/num.h"
 #include "collections/local.h"
+#include "string/str.h"
 
 /* Resolve once, outside the loop. A collection can be changed by the block,
  * so only the receiver and an index survive an iteration, never a pointer
@@ -21,7 +22,7 @@ static const Method methods[] = {
     {"each_cons", CONS}, {"each_slice", SLICE},
     {"take", TAKE}, {"drop", DROP}, {"take_while", TAKE_WHILE},
     {"drop_while", DROP_WHILE}, {"to_a", TO_A}, {"entries", TO_A},
-    {"reverse_each", REVERSE}
+    {"reverse_each", REVERSE}, {"sort", SORT}, {"sort_by", SORT_BY}
 };
 
 static bool lookup(Value recv, String *name, Action *op)
@@ -103,7 +104,13 @@ static bool extrema(rn_State *L, Cursor c, int argc, Value block, Value *out)
     bool seeded = false;
     while (rn_seq_advance(L, &c, item)) {
         *key = *item;
-        if (by && !rn_call_proc(L, block, 1, item, key)) return false;
+        if (by) {
+            if (c.with_index) {
+                Value index = rn_int((int64_t)(c.reverse ? c.index : c.index - 1));
+                if (!rn_binary(L, OP_ADD, index, c.offset, key)) return false;
+            }
+            if (!rn_call_proc(L, block, c.with_index ? 2 : 1, item, key)) return false;
+        }
         for (int i = 0; i < (both ? 2 : 1); ++i) {
             if (seeded) {
                 Value cmp;
@@ -134,7 +141,22 @@ static bool extrema(rn_State *L, Cursor c, int argc, Value block, Value *out)
 static bool run(rn_State *L, Cursor c, int argc, const Value *argv, Value block, Value *out)
 {
     Action op = c.op;
-    if (op >= MIN && op <= MINMAX_BY) return extrema(L, c, argc, block, out);
+    if (op == SORT || op == SORT_BY) {
+        if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
+        return start_cursor(L, &c) && rn_seq_order(L, c, block, 0, out);
+    }
+    if (op >= MIN && op <= MINMAX_BY) {
+        if (!argc || op == MINMAX || op == MINMAX_BY)
+            return extrema(L, c, argc, block, out);
+        if (argc != 1) return rn_fail(L, RN_ARGUMENT, "expected at most one count");
+        if (argv[0].type == RN_NIL) return extrema(L, c, 0, block, out);
+        int64_t limit;
+        if (!rn_str_as_long(L, argv[0], &limit)) return false;
+        if (limit < 0 || (uint64_t)limit > SIZE_MAX / sizeof(Value) / 4)
+            return rn_fail(L, RN_ARGUMENT, "invalid selection count");
+        if (limit && !start_cursor(L, &c)) return false;
+        return rn_seq_order(L, c, block, (size_t)limit, out);
+    }
     bool has_block = block.type != RN_NIL;
     bool hash_filter = c.receiver.type == RN_HASH && c.mode == op && (op == SELECT || op == REJECT);
     Value arg = argc ? argv[0] : rn_nil();
@@ -293,10 +315,19 @@ bool rn_core_enumerable(RN_METHOD_ARGS)
             c.with_index = c.op == WITH_INDEX;
             c.op = (c.mode == SLICE || c.mode == CONS || c.mode == WITH_INDEX)
                  ? EACH : c.mode;
+            if ((c.op == MIN_BY || c.op == MAX_BY) && c.parameter.type != RN_NIL) {
+                argc = 1;
+                argv = &e->parameter;
+            }
         }
     } else {
         if (!lookup(recv, name, &c.op)) return false;
         c.mode = c.op;
+    }
+    if (argc == 1 && block.type == RN_NIL && (c.op == MIN_BY || c.op == MAX_BY)) {
+        if (!rn_seq_new(L, c.receiver, c.stride, c.op, out)) return false;
+        ((Enumerator *)out->as.instance)->parameter = argv[0];
+        return true;
     }
     bool window = c.op == SLICE || c.op == CONS;
     if (window || (c.op == WITH_INDEX && block.type == RN_NIL)) {
@@ -320,7 +351,7 @@ bool rn_core_enumerable(RN_METHOD_ARGS)
         ((c.op == REVERSE && c.receiver.type == RN_RANGE_VALUE && rn_isstr(c.receiver.as.range->start)) ||
          (c.op <= RINDEX && c.op != WITH_OBJECT && c.op != RINDEX &&
           c.op != RFIND && c.op != REVERSE && c.op != WITH_INDEX) ||
-         c.op == MIN_BY || c.op == MAX_BY || c.op == MINMAX_BY ||
+         c.op == MIN_BY || c.op == MAX_BY || c.op == MINMAX_BY || c.op == SORT_BY ||
          c.op == TAKE_WHILE || c.op == DROP_WHILE)) {
         if (enumerator && c.op == EACH) { *out = recv; return true; }
         return rn_seq_new(L, c.receiver, c.stride, c.op, out);

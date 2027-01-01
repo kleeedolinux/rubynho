@@ -1,5 +1,6 @@
 #include "sequence.h"
 #include "numeric/num.h"
+#include "string/str.h"
 
 /* 2 is unordered. Incompatible types do not belong to a range. */
 static int range_compare(rn_State *L, Value a, Value b)
@@ -269,6 +270,28 @@ bool rn_core_range(RN_METHOD_ARGS)
     if (block.type == RN_NIL && rn_name_is(name, "sum") && num_is_int(r->start) &&
         num_is_int(r->end) && (!argc || (argc == 1 && num_is_int(argv[0]))))
         return range_sum(L, r, argc ? argv[0] : rn_int(0), out);
+    /* A sorted integer range can answer counted extrema in O(k), including
+     * min(k) on an endless range and max(k) on a beginless range. */
+    if (argc == 1 && block.type == RN_NIL &&
+        (rn_name_is(name, "min") || rn_name_is(name, "max")) &&
+        (num_is_int(r->start) || r->start.type == RN_NIL) &&
+        (num_is_int(r->end) || r->end.type == RN_NIL)) {
+        bool max = rn_name_is(name, "max");
+        if ((max ? r->end : r->start).type == RN_NIL)
+            return rn_fail(L, RN_RANGE, "range has no requested endpoint");
+        int64_t count;
+        if (!rn_str_as_long(L, argv[0], &count) ||
+            !range_slice(L, r, max, rn_int(count), out)) return false;
+        if (max) {
+            Array *a = out->as.array;
+            for (size_t i = 0; i < a->len / 2; ++i) {
+                Value tmp = a->items[i];
+                a->items[i] = a->items[a->len - i - 1];
+                a->items[a->len - i - 1] = tmp;
+            }
+        }
+        return true;
+    }
     if (!argc && block.type == RN_NIL) {
         if (rn_name_is(name, "count")) {
             if (r->start.type == RN_NIL || r->end.type == RN_NIL) {

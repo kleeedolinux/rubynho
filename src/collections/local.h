@@ -22,6 +22,8 @@ bool col_flatten(rn_State *L, Array *a, int64_t limit, bool bang, Value *out);
 bool col_mutate(RN_METHOD_ARGS);
 bool col_index(RN_METHOD_ARGS);
 bool col_transform(RN_METHOD_ARGS);
+bool col_sort_compare(rn_State *L, Value left, Value right, Value block, int *sign);
+bool col_sort_records(rn_State *L, Array *src, Value block, bool by, Value *out);
 bool col_sort(RN_METHOD_ARGS);
 bool col_filter(RN_METHOD_ARGS);
 bool col_operators(RN_METHOD_ARGS);
