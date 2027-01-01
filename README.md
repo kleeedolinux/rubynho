@@ -59,7 +59,8 @@ the separate effect of removing symbols with `strip`.
 
 The compact library uses `-Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256`
 and retains the portable JIT. Both hosts and their library use
-`-ffunction-sections -fdata-sections`. The linker flag is `-Wl,-dead_strip` on macOS and
+`-ffunction-sections -fdata-sections`. The linker flag is
+`-Wl,-dead_strip` on macOS and
 `-Wl,--gc-sections` on Linux. On this Mac, `nm` confirmed that the
 bytecode host retained `rn_loadbytecode` and `rn_pcall` while dropping
 `rn_compile` and `lex_next`. Only load trusted bytecode.
@@ -79,6 +80,11 @@ Adding `-flto` to the compact build with both stripping steps produced
 **316,920 bytes (309.5 KiB)** for source and **250,712 bytes (244.8 KiB)**
 for bytecode. The compact CLI in 0.6.0 measured 340,304 bytes (332.3 KiB)
 after `strip` on the same machine.
+
+The [Ubuntu 26.04 CI build](https://github.com/kleeedolinux/rubynho/actions/runs/53178244875/job/164675761322)
+also ran both hosts with Clang. With `--gc-sections` and `strip`, the
+source host took 354,792 bytes (346.5 KiB) and the bytecode host took
+285,160 bytes (278.5 KiB).
 
 The commands write separate builds under `build/sizes/`. Results vary
 with the compiler, linker, platform alignment and the API calls used by
@@ -233,8 +239,7 @@ Compile with `-DRN_NO_NATIVE_JIT` to omit executable mappings.
 The non-moving mark-and-sweep collector traces cycles without recursion.
 Automatic full collections and configured incremental sweeps recycle
 storage for arrays of up to eight elements by capacity. These arrays and
-short strings share one bounded
-allowance within the state memory limit.
+short strings share one bounded allowance within the state memory limit.
 Methods with no captured locals use the VM stack. The default stack holds
 2,048 values. `make tiny` produces a size-optimized build in `build/tiny`
 with 256 slots and native code generation disabled.
@@ -310,15 +315,19 @@ to supply a reference executable. Results depend strongly on the workload.
 
 ### Measured on macOS arm64
 
-Across [21 paired trials per engine](bench/README.md#rubynho-060-and-mruby-340),
-Rubynho 0.6.0 had lower median times than mruby 3.4.0 on nine of eleven
-workloads. The alternating receiver loop took **11.76 ms** with Rubynho
-and **33.12 ms** with mruby. The eight-field sprite took **11.99 ms** and
-**41.15 ms** respectively. mruby finished the array allocation and string
-workloads sooner. The medians include process startup. Recursion was
-effectively tied at 17.27 ms and 17.37 ms.
+In [21 paired trials per engine](bench/README.md#rubynho-070-and-mruby-340),
+Rubynho 0.7.0 had lower median times than mruby 3.4.0 on ten of eleven
+workloads. The array allocation loop took **19.38 ms** with Rubynho and
+**22.69 ms** with mruby. Strings took **28.88 ms** and **27.84 ms**
+respectively. The medians include startup. In a separate comparison
+with 0.6.0, the new version improved array allocation and strings,
+while the branch, recursion and field workloads took longer.
 
-In the separate [C host benchmark](bench/README.md#host-calls-and-short-lived-arrays),
+In the [incremental GC test](bench/README.md#incremental-allocation-measurements),
+one million arrays of varying sizes required 29,839 new cells in 0.7.0,
+down from one million in 0.6.0. Tracked memory peaked at 99,459 bytes.
+
+In the separate [0.6.0 C host benchmark](bench/README.md#host-calls-and-short-lived-arrays),
 calling by a reusable Symbol took **97.8 ns** per call versus **148.1 ns**
 for a C string name. Reusing the name avoided 141 collections in 100,000
 calls to a Ruby method that adds one to an integer.

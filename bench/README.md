@@ -49,6 +49,70 @@ output are identical. Each column reports the median elapsed milliseconds
 for one build, including process startup. This mode only compares the two
 Rubynho builds. To alternate between mruby and Rubynho use `PAIR_MRUBY`.
 
+## Rubynho 0.7.0 and mruby 3.4.0
+
+On macOS 26.6 arm64, Apple Clang 21 compiled Rubynho 0.7.0
+(`1246e0e`) and 0.6.0 (`2a4b933`) with `-O3`. Both used their default
+portable JIT. The reference was upstream mruby 3.4.0 built with its
+default `rake` configuration. Each comparison used one warmup followed
+by 21 alternating pairs per workload. Values are median milliseconds
+per process, including startup. Compare within each pair of columns.
+System load varied and both startup times were relatively high.
+
+```sh
+PAIR_MRUBY=/path/to/mruby REPEATS=21 make bench
+BASELINE=/path/to/rubynho-0.6.0 REPEATS=21 make bench
+```
+
+| Script | mruby | 0.7.0 vs mruby | 0.6.0 | 0.7.0 vs 0.6.0 |
+| --- | ---: | ---: | ---: | ---: |
+| startup | 20.32 | 17.30 | 18.77 | 18.59 |
+| integers | 202.91 | 19.75 | 21.92 | 19.62 |
+| branches | 254.96 | 30.39 | 26.64 | 29.53 |
+| recursion | 27.59 | 24.63 | 28.54 | 29.50 |
+| dispatch | 46.19 | 19.61 | 16.79 | 15.90 |
+| arrays | 77.90 | 15.96 | 16.07 | 14.53 |
+| gc | 22.69 | 19.38 | 34.91 | 18.44 |
+| strings | 27.84 | 28.88 | 41.41 | 29.61 |
+| polymorphic | 40.03 | 17.39 | 17.24 | 16.24 |
+| fields | 54.15 | 16.56 | 22.04 | 24.54 |
+| division | 217.68 | 32.83 | 45.13 | 38.02 |
+
+The small array allocation loop in `gc.rb` entered compiled execution
+164 times in 0.7.0. It still created 100,000 arrays, collected 162 times
+and used 2,400,017 work units. String temporaries dropped from the
+`prefix + i.to_s` and `label.upcase.length` paths. The string workload
+needed 90 collections versus 265 in 0.6.0, with 3,735,580 work units
+in each. All eleven workloads produced the same output and consumed
+the same work in both versions with the interpreter, portable JIT
+and native JIT requested separately.
+
+The branch, recursion and field loops took longer in 0.7.0 than in
+0.6.0 in this run. mruby finished the string workload 1.04 ms sooner.
+Small differences can change with the machine or other activity.
+
+### Incremental allocation measurements
+
+```sh
+make bench-literals
+build/bench/literals --incremental
+```
+
+The second command uses 32 units per automatic step. Each trial creates
+one million arrays in a single state. The following counts cover the
+same workload on each version with the 0.7.0 benchmark driver. A new
+cell increases tracked memory during literal construction. The counts
+exclude other allocations in the runtime.
+
+| Width | 0.6.0 new cells | 0.7.0 new cells | 0.6.0 peak bytes | 0.7.0 peak bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Two elements | 1,000,000 | 34,590 | 99,203 | 99,363 |
+| Zero through eight | 1,000,000 | 29,839 | 99,635 | 99,459 |
+
+This measures reuse and tracked peak memory. The change in allocation
+count does not establish a bound on pauses. See [collector scheduling](../docs/gc.md)
+for how to measure frame costs on the target system.
+
 ## Rubynho 0.6.0 and mruby 3.4.0
 
 These are two independent runs on macOS arm64 with Apple Clang 21,
