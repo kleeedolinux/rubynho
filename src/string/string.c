@@ -84,6 +84,12 @@ bool rn_string_method(RN_METHOD_ARGS) {
             if (out->type != RN_SYMBOL) return false;
             out->as.str->frozen = true;
         }
+    } else if (rn_name_is(name, "succ") || rn_name_is(name, "next")) {
+        if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
+        String *next = rn_str_successor(L, s);
+        if (!next) return false;
+        next->frozen = symbol;
+        *out = rn_obj(recv.type, next);
     } else if (rn_name_is(name, "inspect")) {
         *out = rn_obj(RN_STRING, rn_format(L, recv, true));
     } else if (!symbol && rn_name_is(name, "ord")) {

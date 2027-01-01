@@ -32,6 +32,7 @@ size_t rn_u8_offset(const char *data, size_t len, size_t index);
 size_t rn_u8_encode(uint32_t cp, char out[4]);
 const char *rn_str_find(rn_State *L, const char *s, size_t n, const char *sub, size_t m);
 
+String *rn_str_successor(rn_State *L, const String *src);
 bool rn_str_mutate(RN_METHOD_ARGS);
 bool rn_str_transform(RN_METHOD_ARGS);
 bool rn_str_span(rn_State *L, const String *s, int argc, const Value *argv,

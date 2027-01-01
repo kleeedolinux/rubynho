@@ -186,6 +186,17 @@ bool rn_str_mutate(RN_METHOD_ARGS) {
         *out = argv[1];
         return true;
     }
+    if (rn_name_is(name, "succ!") || rn_name_is(name, "next!")) {
+        if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
+        if (!writable(L, s)) return false;
+        if (s->len) {
+            String *next = rn_str_successor(L, s);
+            if (!next) return false;
+            adopt(L, s, next);
+        }
+        *out = recv;
+        return true;
+    }
     if (name->len && name->data[name->len - 1] == '!')
         return mutate_transform(L, recv, name, argc, argv, block, out);
     bool shift = rn_name_is(name, "<<");
