@@ -12,6 +12,20 @@ bool sb_add(rn_State *L, StrBuf *buf, const char *s, size_t len);
 void sb_free(rn_State *L, StrBuf *buf);
 bool sb_finish(rn_State *L, StrBuf *buf, Value *out);
 
+/* Scan eight bytes at a time without alignment or aliasing assumptions.
+ * Only load a complete word from the caller's bounded span. */
+static inline size_t rn_u8_ascii_prefix(const char *data, size_t len) {
+    size_t i = 0;
+    while (len - i >= sizeof(uint64_t)) {
+        uint64_t word;
+        memcpy(&word, data + i, sizeof word);
+        if (word & UINT64_C(0x8080808080808080)) break;
+        i += sizeof word;
+    }
+    while (i < len && (unsigned char)data[i] < 128) ++i;
+    return i;
+}
+
 size_t rn_u8_next(const char *data, size_t len, uint32_t *cp);
 size_t rn_u8_count(const char *data, size_t len);
 size_t rn_u8_offset(const char *data, size_t len, size_t index);

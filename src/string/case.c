@@ -7,9 +7,7 @@ static unsigned char ascii_lower(unsigned char c) {
 }
 
 static bool ascii_only(const String *s) {
-    for (size_t i = 0; i < s->len; i++)
-        if ((unsigned char)s->data[i] >= 128) return false;
-    return true;
+    return rn_u8_ascii_prefix(s->data, s->len) == s->len;
 }
 
 /* Common one-to-one letter pairs. Avoid host locales and their global state.
@@ -45,20 +43,36 @@ static uint32_t simple_case(uint32_t c, bool upper) {
     return c;
 }
 
-static bool case_transform(rn_State *L, StrBuf *buf, const String *s, Mapping mode,
-                      bool ascii, bool turkic) {
-    if (ascii || (!turkic && ascii_only(s))) {
-        if (!sb_add(L, buf, s->data, s->len)) return false;
+/* ASCII case operations have a known result length. Write directly into
+ * the final allocation, including for symbols and the :ascii option. */
+static bool ascii_case(rn_State *L, Value recv, Mapping mode, Value *out) {
+    const String *s = recv.as.str;
+    if (!rn_charge(L, s->len)) return false;
+    String *result = rn_string_new(L, s->len);
+    if (!result) return false;
+    const unsigned char *src = (const unsigned char *)s->data;
+    unsigned char *dst = (unsigned char *)result->data;
+    if (mode == UPPER) {
+        for (size_t i = 0; i < s->len; ++i)
+            dst[i] = src[i] >= 'a' && src[i] <= 'z' ? (unsigned char)(src[i] - 32) : src[i];
+    } else if (mode == SWAP) {
         for (size_t i = 0; i < s->len; ++i) {
-            unsigned char c = (unsigned char)s->data[i];
-            bool upper = mode == UPPER || (mode == TITLE && i == 0);
-            if (c >= 'a' && c <= 'z' && (upper || mode == SWAP))
-                buf->data[i] = (char)(c - 32);
-            else if (c >= 'A' && c <= 'Z' && !upper)
-                buf->data[i] = (char)(c + 32);
+            unsigned char c = ascii_lower(src[i]);
+            dst[i] = c >= 'a' && c <= 'z' ? (unsigned char)(src[i] ^ 32) : src[i];
         }
-        return true;
+    } else {
+        for (size_t i = 0; i < s->len; ++i) dst[i] = ascii_lower(src[i]);
+        if (mode == TITLE && s->len && dst[0] >= 'a' && dst[0] <= 'z')
+            dst[0] = (unsigned char)(dst[0] - 32);
     }
+    rn_string_seal(result);
+    result->frozen = recv.type == RN_SYMBOL;
+    *out = rn_obj(recv.type, result);
+    return true;
+}
+
+static bool case_transform(rn_State *L, StrBuf *buf, const String *s, Mapping mode,
+                           bool turkic) {
     for (size_t i = 0; i < s->len;) {
         uint32_t c = (unsigned char)s->data[i];
         size_t n = 1;
@@ -122,8 +136,8 @@ static bool compare_case(rn_State *L, String *a, String *b, bool fold, Value *ou
     }
 
     StrBuf x = {0}, y = {0};
-    bool ok = case_transform(L, &x, a, FOLD, false, false) &&
-              case_transform(L, &y, b, FOLD, false, false);
+    bool ok = case_transform(L, &x, a, FOLD, false) &&
+              case_transform(L, &y, b, FOLD, false);
     if (ok) *out = rn_bool(x.len == y.len && (!x.len || !memcmp(x.data, y.data, x.len)));
     sb_free(L, &x);
     sb_free(L, &y);
@@ -145,18 +159,23 @@ bool rn_str_case(RN_METHOD_ARGS) {
     StrBuf buf = {0};
     if (recv.type == RN_STRING && rn_name_is(name, "reverse")) {
         if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
-        if (!rn_charge(L, s->len) || !sb_add(L, &buf, s->data, s->len)) return false;
+        /* Account for reading and writing the full byte span. */
+        if (!rn_charge(L, (uint64_t)s->len * 2)) return false;
+        String *result = rn_string_new(L, s->len);
+        if (!result) return false;
         for (size_t i = 0; i < s->len;) {
             if ((unsigned char)s->data[i] < 128) {
-                buf.data[s->len - i - 1] = s->data[i];
+                result->data[s->len - i - 1] = s->data[i];
                 ++i;
                 continue;
             }
             size_t n = rn_u8_next(s->data + i, s->len - i, NULL);
-            memcpy(buf.data + (s->len - i - n), s->data + i, n);
+            memcpy(result->data + (s->len - i - n), s->data + i, n);
             i += n;
         }
-        return sb_finish(L, &buf, out);
+        rn_string_seal(result);
+        *out = rn_obj(RN_STRING, result);
+        return true;
     }
 
     Mapping mode;
@@ -178,7 +197,8 @@ bool rn_str_case(RN_METHOD_ARGS) {
         else return rn_fail(L, RN_ARGUMENT, "invalid option");
     }
     if (!rn_charge(L, s->len)) return false;
-    if (!case_transform(L, &buf, s, mode, ascii, turkic)) {
+    if (ascii || (!turkic && ascii_only(s))) return ascii_case(L, recv, mode, out);
+    if (!case_transform(L, &buf, s, mode, turkic)) {
         sb_free(L, &buf);
         return false;
     }

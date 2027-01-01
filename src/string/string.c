@@ -25,14 +25,18 @@ static bool iterate(bool (*fn)(RN_METHOD_ARGS), RN_METHOD_ARGS) {
     return ok;
 }
 
-/* Transform helpers may return the input on a miss. Bang methods use this
- * signal, while ordinary methods return an independent mutable String. */
-bool rn_str_transform(RN_METHOD_ARGS) {
-    if (rn_str_case(L, recv, name, argc, argv, block, out)) return true;
+static bool edit_copy(RN_METHOD_ARGS) {
     if (L->status != RN_OK || recv.type != RN_STRING) return false;
     if (rn_str_strip(L, recv, name, argc, argv, block, out)) return true;
     if (L->status != RN_OK) return false;
     return iterate(rn_str_replace, L, recv, name, argc, argv, block, out);
+}
+
+/* Strip and substitution helpers return the input on a miss. Bang methods
+ * use this signal, while ordinary methods return an independent String. */
+bool rn_str_transform(RN_METHOD_ARGS) {
+    return rn_str_case(L, recv, name, argc, argv, block, out) ||
+           edit_copy(L, recv, name, argc, argv, block, out);
 }
 
 static bool string_copy(rn_State *L, const String *s, bool frozen, Value *out) {
@@ -47,9 +51,19 @@ bool rn_string_method(RN_METHOD_ARGS) {
     if (!rn_isstr(recv)) return false;
     String *s = recv.as.str;
     bool symbol = recv.type == RN_SYMBOL;
+    /* The longest name in rn_str_ops is "eql?". Case methods start at
+     * six bytes ("upcase"). Skip unrelated groups in the common paths. */
+    if (name->len <= 4) {
+        if (rn_str_ops(L, recv, name, argc, argv, block, out)) return true;
+        if (L->status != RN_OK) return false;
+    }
     if (rn_name_is(name, "length") || rn_name_is(name, "size")) {
         if (!rn_charge(L, s->len)) return false;
         *out = rn_int((int64_t)rn_u8_count(s->data, s->len));
+    } else if (name->len >= 6 && rn_str_case(L, recv, name, argc, argv, block, out)) {
+        return true;
+    } else if (L->status != RN_OK) {
+        return false;
     } else if (rn_name_is(name, "empty?")) *out = rn_bool(!s->len);
     else if (!symbol && rn_name_is(name, "bytesize")) *out = rn_int((int64_t)s->len);
     else if (rn_name_is(name, "freeze")) {
@@ -92,10 +106,9 @@ bool rn_string_method(RN_METHOD_ARGS) {
             if (fn(L, recv, name, argc, argv, block, out)) return true; \
             if (L->status != RN_OK) return false; \
         } while (0)
-        TRY_PART(rn_str_ops);
         TRY_PART(rn_str_slice);
         if (!symbol) TRY_PART(rn_str_mutate);
-        if (rn_str_transform(L, recv, name, argc, argv, block, out)) {
+        if (edit_copy(L, recv, name, argc, argv, block, out)) {
             if (!symbol && out->type == RN_STRING && out->as.str == s)
                 return string_copy(L, s, false, out);
             return true;

@@ -32,14 +32,16 @@ invalid:
 }
 
 size_t rn_u8_count(const char *data, size_t len) {
-    size_t count = 0;
-    for (size_t i = 0; i < len; ++count)
+    size_t count = rn_u8_ascii_prefix(data, len);
+    for (size_t i = count; i < len; ++count)
         i += (unsigned char)data[i] < 0x80 ? 1 : rn_u8_next(data + i, len - i, NULL);
     return count;
 }
 
 size_t rn_u8_offset(const char *data, size_t len, size_t index) {
-    size_t i = 0;
+    if (index >= len) return len;
+    size_t i = rn_u8_ascii_prefix(data, index);
+    index -= i;
     while (i < len && index) {
         i += (unsigned char)data[i] < 0x80 ? 1 : rn_u8_next(data + i, len - i, NULL);
         --index;

@@ -12,7 +12,7 @@ static bool concat(rn_State *L, const String *s, Value rhs, Value *out) {
     if (!result) return false;
     memcpy(result->data, s->data, s->len);
     memcpy(result->data + s->len, t->data, t->len);
-    rn_string_seal(result);
+    result->hash = rn_string_hash_extend(s->hash, t->data, t->len);
     *out = rn_obj(RN_STRING, result);
     return true;
 }
