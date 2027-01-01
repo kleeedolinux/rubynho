@@ -131,7 +131,9 @@ typedef struct {
 
 typedef struct {
     const Function *fn;
-    size_t pc;
+    uint32_t pc;
+    uint16_t arity;
+    uint8_t plan, peak;
     DispatchEntry entry;
 } CallSite;
 

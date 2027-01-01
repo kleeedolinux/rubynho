@@ -144,12 +144,22 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
             if (!slot) return rn_vm_bad(L);
             if (ins.op == OP_GET_LOCAL) {
                 result = *slot;
-                if (result.type != RN_INTEGER || ins.b || ins.flags ||
-                    fn->count - pc < 2 || top > RN_STACK_MAX - 2 || L->remaining < 2 ||
-                    !integer_pair(fn, locals, pc, &result)) goto push;
-
                 const Insn *pair = fn->code + pc;
                 size_t left = fn->count - pc;
+                if (ins.b || ins.flags || left < 2 || L->remaining < 2) goto push;
+                /* Transfer a local directly while preserving the temporary
+                 * stack slot check and polling before both store and discard. */
+                if (pair[0].op == OP_SET_LOCAL && pair[1].op == OP_POP &&
+                    !pair[0].flags && !pair[0].b && !pair[1].flags && !pair[1].b &&
+                    pair[0].a < fn->locals && top < RN_STACK_MAX &&
+                    L->stats.memory_used < L->gc_threshold) {
+                    if (!special_group(L, f, pair, 2, locals + pair[0].a, result))
+                        return false;
+                    pc += 2;
+                    continue;
+                }
+                if (result.type != RN_INTEGER || top > RN_STACK_MAX - 2 ||
+                    !integer_pair(fn, locals, pc, &result)) goto push;
                 if (left >= 3 && !pair[2].flags && !pair[2].b) {
                     const Insn next = pair[2];
                     if (next.op == OP_SET_LOCAL && next.a < fn->locals &&
@@ -317,16 +327,30 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                     L->top = top;
                     continue;
                 }
-                if (!ins.flags && recv.type == RN_OBJECT && recv.as.instance &&
+                if ((!ins.flags || ins.b) && recv.type == RN_OBJECT && recv.as.instance &&
                     !recv.as.instance->singleton && key.type == RN_SYMBOL &&
                     key.as.str && key.as.str->frozen) {
                     const Class *klass = recv.as.instance->klass;
                     size_t at = pc - 1;
                     const CallSite *pair = rn_site_pair(L, fn, at);
-                    const DispatchEntry *entry = rn_site_lookup(pair, fn, at, klass, key.as.str);
-                    if (entry) {
+                    const CallSite *site = rn_site_lookup(pair, fn, at, klass, key.as.str);
+                    if (site) {
                         ++L->stats.cache_hits;
-                        if (!invoke_cached(L, f, entry, pos, ins.b, &result)) goto failed;
+                        Value method = site->entry.method;
+                        if (method.type == RN_FUNCTION) {
+                            if (!site->plan || site->arity != ins.b ||
+                                !rn_vm_leaf(L, site, stack + pos, &result)) {
+                                if (L->status != RN_OK ||
+                                    !invoke_cached(L, f, &site->entry, pos, ins.b, &result))
+                                    goto failed;
+                            }
+                        } else if (method.type == RN_SYMBOL && !ins.b) {
+                            if (!rn_get_ivar(L, recv, method.as.str, &result)) goto failed;
+                        } else if (method.type == RN_STRING && ins.b == 1) {
+                            result = stack[pos + 1];
+                            if (!rn_set_ivar(L, recv, method.as.str, result)) goto failed;
+                        } else if (!rn_send(L, recv, key.as.str, ins.b, stack + pos + 1,
+                                            rn_nil(), &result)) goto failed;
                     } else {
                         ++L->stats.cache_misses;
                         result = rn_nil();
@@ -334,7 +358,7 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                                      rn_nil(), &result)) goto failed;
                         rn_site_fill(L, fn, at, klass, key.as.str);
                     }
-                    stack[pos] = result;
+                    stack[pos] = ins.flags ? stack[top - 1] : result;
                     L->top = pos + 1;
                     continue;
                 }

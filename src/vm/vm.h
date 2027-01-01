@@ -20,6 +20,7 @@ bool rn_vm_key_error(rn_State *L, Value root, Value view, Value key);
 bool rn_vm_deconstruct(rn_State *L, Frame *f, Insn insn);
 bool rn_vm_literal(rn_State *L, Frame *f, Insn insn);
 bool rn_vm_call(rn_State *L, Frame *f, Insn insn, int argc, const Value *argv);
+bool rn_vm_leaf(rn_State *L, const CallSite *site, const Value *receiver, Value *out);
 
 /* block.c owns rn_call_proc. frame.c catches nonlocal return on
  * !rn_vm_run with rn_vm_catch(L, rn_obj(RN_ENV,f->env), out).

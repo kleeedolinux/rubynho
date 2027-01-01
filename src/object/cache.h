@@ -16,7 +16,7 @@ static inline CallSite *rn_site_pair(rn_State *L, const Function *fn, size_t pc)
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((always_inline))
 #endif
-static inline const DispatchEntry *rn_site_lookup(const CallSite *pair,
+static inline const CallSite *rn_site_lookup(const CallSite *pair,
                                                   const Function *fn, size_t pc,
                                                   const Class *klass, const String *name)
 {
@@ -24,27 +24,13 @@ static inline const DispatchEntry *rn_site_lookup(const CallSite *pair,
         const CallSite *site = &pair[i];
         if (site->fn == fn && site->pc == pc &&
             site->entry.klass == klass && site->entry.name == name)
-            return &site->entry;
+            return site;
     }
     return NULL;
 }
 
-/* Copy only a current, unmetered Ruby method resolution. The name cache
- * never publishes lookups that spent budget on long names or ancestry.
- * Calls may collect, edit methods or recurse, so recheck both tables
- * before publishing a cold resolution. Never retain a result value. */
-static inline void rn_site_fill(rn_State *L, const Function *fn, size_t pc,
-                                const Class *klass, const String *name)
-{
-    size_t count = sizeof L->dispatch / sizeof *L->dispatch;
-    const DispatchEntry *entry = &L->dispatch[name->hash % count];
-    if (entry->klass != klass || entry->name != name || !entry->owner ||
-        entry->method.type != RN_FUNCTION || !entry->method.as.fn) return;
-    CallSite *pair = rn_site_pair(L, fn, pc);
-    if (rn_site_lookup(pair, fn, pc, klass, name)) return;
-    pair[1] = pair[0];
-    pair[0] = (CallSite){fn, pc, *entry};
-}
+void rn_site_fill(rn_State *L, const Function *fn, size_t pc,
+                  const Class *klass, const String *name);
 
 /* A cached miss represents an unmetered method lookup. Both engines must
  * respect host overrides, ancestor changes and the call-depth limit before

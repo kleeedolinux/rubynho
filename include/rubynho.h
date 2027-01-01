@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define RN_VERSION "0.4.1"
+#define RN_VERSION "0.5.0"
 typedef struct rn_State rn_State;
 typedef enum {
     RN_OK, RN_SYNTAX, RN_RUNTIME, RN_TYPE, RN_ARGUMENT, RN_NAME,
@@ -50,6 +50,7 @@ typedef struct {
     uint64_t instructions, jit_compiles, jit_entries, jit_exits, jit_native_entries;
     uint64_t cache_hits, cache_misses, shape_hits, shape_count, specialized_ops;
     uint64_t gc_steps, gc_max_step;
+    uint64_t inlined_calls;
 } rn_Stats;
 
 /* Each state is isolated. Use it from one thread at a time. */

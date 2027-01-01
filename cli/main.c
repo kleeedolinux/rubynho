@@ -57,11 +57,12 @@ static void show_stats(rn_Stats s)
                     " jit_native_entries=%" PRIu64
                     " cache_hits=%" PRIu64 " cache_misses=%" PRIu64
                     " shape_count=%" PRIu64 " shape_hits=%" PRIu64
-                    " specialized_ops=%" PRIu64 "\n",
+                    " specialized_ops=%" PRIu64 " inlined_calls=%" PRIu64 "\n",
             s.instructions, s.memory_used, s.peak_memory, s.collections,
             s.gc_steps, s.gc_max_step,
             s.jit_compiles, s.jit_entries, s.jit_exits, s.jit_native_entries,
-            s.cache_hits, s.cache_misses, s.shape_count, s.shape_hits, s.specialized_ops);
+            s.cache_hits, s.cache_misses, s.shape_count, s.shape_hits, s.specialized_ops,
+            s.inlined_calls);
 }
 
 typedef struct {

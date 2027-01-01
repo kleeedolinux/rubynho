@@ -41,7 +41,7 @@ for mode in --no-jit --jit --native-jit; do
     reject "$exe" "$mode" --steps 1000 --bytecode "$tmp/hot.rnb"
     grep -q 'instruction limit' "$tmp/error" || fail "bytecode budget did not apply with $mode"
 done
-for key in cache_hits cache_misses shape_count shape_hits specialized_ops gc_steps gc_max_step; do
+for key in cache_hits cache_misses shape_count shape_hits specialized_ops inlined_calls gc_steps gc_max_step; do
     grep -Eq " $key=[0-9]+" "$tmp/stats" || fail "missing --stats counter $key"
 done
 reject "$exe" --memory 1 --bytecode "$tmp/hot.rnb"
