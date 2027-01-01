@@ -28,6 +28,22 @@ static inline size_t rn_u8_ascii_prefix(const char *data, size_t len) {
 
 size_t rn_u8_next(const char *data, size_t len, uint32_t *cp);
 size_t rn_u8_count(const char *data, size_t len);
+size_t rn_str_measure(String *s);
+
+/* The caller still charges for the full byte span. Invalid UTF-8 bytes
+ * count individually, so count == len alone never proves ASCII. */
+static inline size_t rn_str_length(String *s) {
+    if (s->chars == UINT16_MAX) return s->len;
+    return s->chars ? s->chars : rn_str_measure(s);
+}
+
+static inline bool rn_str_ascii(String *s) {
+    if (s->chars) return s->chars == UINT16_MAX;
+    if (rn_u8_ascii_prefix(s->data, s->len) != s->len) return false;
+    s->chars = UINT16_MAX;
+    return true;
+}
+
 size_t rn_u8_offset(const char *data, size_t len, size_t index);
 size_t rn_u8_encode(uint32_t cp, char out[4]);
 const char *rn_str_find(rn_State *L, const char *s, size_t n, const char *sub, size_t m);
@@ -48,6 +64,7 @@ bool rn_str_iter(RN_METHOD_ARGS);
 bool rn_str_convert(RN_METHOD_ARGS);
 bool rn_str_replace(RN_METHOD_ARGS);
 bool rn_str_ops(RN_METHOD_ARGS);
+bool rn_str_concat(rn_State *L, const String *s, Value rhs, Value *out);
 bool rn_str_percent(RN_METHOD_ARGS);
 size_t rn_str_scan_digits(const char *s, size_t len, int base);
 int rn_str_prefix(char c);

@@ -31,10 +31,21 @@ invalid:
     return 1;
 }
 
-size_t rn_u8_count(const char *data, size_t len) {
-    size_t count = rn_u8_ascii_prefix(data, len);
+static size_t count_suffix(const char *data, size_t len, size_t count) {
     for (size_t i = count; i < len; ++count)
         i += (unsigned char)data[i] < 0x80 ? 1 : rn_u8_next(data + i, len - i, NULL);
+    return count;
+}
+
+size_t rn_u8_count(const char *data, size_t len) {
+    return count_suffix(data, len, rn_u8_ascii_prefix(data, len));
+}
+
+size_t rn_str_measure(String *s) {
+    size_t prefix = rn_u8_ascii_prefix(s->data, s->len);
+    size_t count = count_suffix(s->data, s->len, prefix);
+    if (prefix == s->len) s->chars = UINT16_MAX;
+    else if (count < UINT16_MAX) s->chars = (uint16_t)count;
     return count;
 }
 

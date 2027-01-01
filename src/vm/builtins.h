@@ -17,10 +17,10 @@ static inline bool vm_builtin_leaf(rn_State *L, Value recv, String *name, Value 
         return out->type == RN_STRING;
     }
     if (recv.type == RN_STRING) {
-        const String *s = recv.as.str;
+        String *s = recv.as.str;
         if (rn_name_is(name, "size") || rn_name_is(name, "length")) {
             if (!rn_charge(L, s->len)) return false;
-            *out = rn_int((int64_t)rn_u8_count(s->data, s->len));
+            *out = rn_int((int64_t)rn_str_length(s));
         } else if (rn_name_is(name, "bytesize")) *out = rn_int((int64_t)s->len);
         else if (rn_name_is(name, "empty?")) *out = rn_bool(!s->len);
         else if (rn_name_is(name, "upcase") || rn_name_is(name, "downcase"))

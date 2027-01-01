@@ -1,9 +1,9 @@
 #include "str.h"
 
-static bool encoding(const String *s, bool ascii) {
+static bool valid_encoding(const String *s) {
+    if (s->chars == UINT16_MAX) return true;
     for (size_t i = 0; i < s->len;) {
         if ((unsigned char)s->data[i] < 128) { ++i; continue; }
-        if (ascii) return false;
         uint32_t cp;
         i += rn_u8_next(s->data + i, s->len - i, &cp);
         if (cp == UINT32_MAX) return false;
@@ -59,7 +59,7 @@ bool rn_string_method(RN_METHOD_ARGS) {
     }
     if (rn_name_is(name, "length") || rn_name_is(name, "size")) {
         if (!rn_charge(L, s->len)) return false;
-        *out = rn_int((int64_t)rn_u8_count(s->data, s->len));
+        *out = rn_int((int64_t)rn_str_length(s));
     } else if (name->len >= 6 && rn_str_case(L, recv, name, argc, argv, block, out)) {
         return true;
     } else if (L->status != RN_OK) {
@@ -79,7 +79,7 @@ bool rn_string_method(RN_METHOD_ARGS) {
         if (symbol) *out = recv;
         else {
             if (!rn_charge(L, s->len)) return false;
-            if (!encoding(s, false)) return rn_fail(L, RN_ARGUMENT, "invalid byte sequence in UTF-8");
+            if (!valid_encoding(s)) return rn_fail(L, RN_ARGUMENT, "invalid byte sequence in UTF-8");
             *out = rn_symbol(L, s->data, s->len);
             if (out->type != RN_SYMBOL) return false;
             out->as.str->frozen = true;
@@ -99,7 +99,7 @@ bool rn_string_method(RN_METHOD_ARGS) {
         *out = rn_int(cp);
     } else if (!symbol && (rn_name_is(name, "ascii_only?") || rn_name_is(name, "valid_encoding?"))) {
         if (!rn_charge(L, s->len)) return false;
-        *out = rn_bool(encoding(s, name->data[0] == 'a'));
+        *out = rn_bool(name->data[0] == 'a' ? rn_str_ascii(s) : valid_encoding(s));
     } else if (rn_name_is(name, "dup") || rn_name_is(name, "clone")) {
         if (symbol) *out = recv;
         else if (!string_copy(L, s, s->frozen && rn_name_is(name, "clone"), out)) return false;

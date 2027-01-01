@@ -72,6 +72,7 @@ struct String {
     unsigned locks;
     bool frozen;
     uint8_t ivar_hint; /* One-based candidate, always verified on the receiver. */
+    uint16_t chars; /* Zero if unknown, UINT16_MAX for ASCII, else character count. */
     char bytes[];
 };
 static inline bool rn_name_is(const String *s, const char *name) {

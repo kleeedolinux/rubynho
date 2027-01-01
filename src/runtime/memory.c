@@ -1,4 +1,5 @@
 #include "spares.h"
+#include "string/hash.h"
 #include <stdlib.h>
 
 /* All external buffers and executable pages share the same quota. An
@@ -86,21 +87,20 @@ String *rn_string_new(rn_State *L, size_t len)
 
 uint64_t rn_string_hash(const char *data, size_t len)
 {
-    return rn_string_hash_extend(UINT64_C(14695981039346656037), data, len);
+    return rn_string_hash_extend(RN_STRING_HASH_INIT, data, len);
 }
 
 uint64_t rn_string_hash_extend(uint64_t h, const char *data, size_t len)
 {
-    for (size_t i = 0; i < len; ++i) {
-        h ^= (unsigned char)data[i];
-        h *= UINT64_C(1099511628211);
-    }
+    for (size_t i = 0; i < len; ++i)
+        h = rn_string_hash_byte(h, (unsigned char)data[i]);
     return h;
 }
 
 void rn_string_seal(String *s)
 {
     s->hash = rn_string_hash(s->data, s->len);
+    s->chars = 0;
 }
 
 String *rn_string(rn_State *L, const char *data, size_t len)

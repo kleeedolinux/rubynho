@@ -29,6 +29,7 @@ static void reuse(rn_State *L)
     cell->frozen = true;
     cell->ivar_hint = 10;
     cell->locks = 2;
+    cell->chars = 4;
     cell->storage = root;
     cell->data = root->data;
     size_t used = rn_stats(L).memory_used;
@@ -41,6 +42,7 @@ static void reuse(rn_State *L)
     String *fresh = rn_string_new(L, 4);
     assert(fresh == cell && fresh->data == fresh->bytes && !fresh->storage);
     assert(!fresh->frozen && !fresh->ivar_hint && !fresh->locks && !fresh->hash);
+    assert(!fresh->chars);
     for (size_t i = 0; i <= fresh->len; ++i) assert(!fresh->data[i]);
     assert(!memcmp(root->data, "keep", 5));
     assert(rn_stats(L).memory_used == used + other->obj.size);

@@ -32,6 +32,7 @@ static void adopt(rn_State *L, String *s, String *data) {
     s->data = data->data;
     s->len = data->len;
     s->hash = data->hash;
+    s->chars = data->chars;
 }
 
 static size_t part(Value arg, char encoded[4], const char **data) {
@@ -88,6 +89,8 @@ static bool mutate_append(rn_State *L, String *s, int argc, const Value *argv) {
     data->data[len] = '\0';
     data->len = len;
     data->hash = rn_string_hash_extend(s->hash, data->data + s->len, len - s->len);
+    /* A split UTF-8 character can become complete across the boundary. */
+    data->chars = 0;
     adopt(L, s, data);
     return true;
 }
@@ -182,7 +185,10 @@ bool rn_str_mutate(RN_METHOD_ARGS) {
         if (!writable(L, s) || !rn_charge(L, s->len)) return false;
         ((unsigned char *)s->data)[i] = (unsigned char)argv[1].as.i;
         rn_string_seal(s);
-        if (s->storage) s->storage->hash = s->hash;
+        if (s->storage) {
+            s->storage->hash = s->hash;
+            s->storage->chars = 0;
+        }
         *out = argv[1];
         return true;
     }
@@ -212,6 +218,7 @@ bool rn_str_mutate(RN_METHOD_ARGS) {
         s->data[0] = '\0';
         s->len = 0;
         rn_string_seal(s);
+        s->chars = UINT16_MAX;
     } else if (rn_name_is(name, "replace")) {
         if (argc != 1) return rn_fail(L, RN_ARGUMENT, "replace expects one argument");
         if (argv[0].type != RN_STRING) return rn_fail(L, RN_TYPE, "expected String");

@@ -1,6 +1,6 @@
 #include "str.h"
 
-static bool concat(rn_State *L, const String *s, Value rhs, Value *out) {
+bool rn_str_concat(rn_State *L, const String *s, Value rhs, Value *out) {
     if (rhs.type != RN_STRING)
         return rn_fail(L, RN_TYPE, "expected String for concatenation");
     const String *t = rhs.as.str;
@@ -13,6 +13,7 @@ static bool concat(rn_State *L, const String *s, Value rhs, Value *out) {
     memcpy(result->data, s->data, s->len);
     memcpy(result->data + s->len, t->data, t->len);
     result->hash = rn_string_hash_extend(s->hash, t->data, t->len);
+    if (s->chars == UINT16_MAX && t->chars == UINT16_MAX) result->chars = UINT16_MAX;
     *out = rn_obj(RN_STRING, result);
     return true;
 }
@@ -64,7 +65,7 @@ bool rn_str_ops(RN_METHOD_ARGS) {
         return rn_fail(L, RN_ARGUMENT, "wrong number of arguments (given %d, expected 1)", argc);
     const String *s = recv.as.str;
     Value rhs = argv[0];
-    if (op == OP_ADD) return concat(L, s, rhs, out);
+    if (op == OP_ADD) return rn_str_concat(L, s, rhs, out);
     if (op == OP_MUL) return ops_repeat(L, s, rhs, out);
     if (recv.type != rhs.type) {
         if (op == OP_CMP) *out = rn_nil();

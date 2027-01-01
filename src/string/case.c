@@ -1,13 +1,10 @@
 #include "str.h"
+#include "hash.h"
 
 typedef enum { LOWER, UPPER, SWAP, TITLE, FOLD } Mapping;
 
 static unsigned char ascii_lower(unsigned char c) {
     return c >= 'A' && c <= 'Z' ? (unsigned char)(c + 32) : c;
-}
-
-static bool ascii_only(const String *s) {
-    return rn_u8_ascii_prefix(s->data, s->len) == s->len;
 }
 
 /* Common one-to-one letter pairs. Avoid host locales and their global state.
@@ -52,20 +49,21 @@ static bool ascii_case(rn_State *L, Value recv, Mapping mode, Value *out) {
     if (!result) return false;
     const unsigned char *src = (const unsigned char *)s->data;
     unsigned char *dst = (unsigned char *)result->data;
-    if (mode == UPPER) {
-        for (size_t i = 0; i < s->len; ++i)
-            dst[i] = src[i] >= 'a' && src[i] <= 'z' ? (unsigned char)(src[i] - 32) : src[i];
-    } else if (mode == SWAP) {
-        for (size_t i = 0; i < s->len; ++i) {
-            unsigned char c = ascii_lower(src[i]);
-            dst[i] = c >= 'a' && c <= 'z' ? (unsigned char)(src[i] ^ 32) : src[i];
-        }
-    } else {
-        for (size_t i = 0; i < s->len; ++i) dst[i] = ascii_lower(src[i]);
-        if (mode == TITLE && s->len && dst[0] >= 'a' && dst[0] <= 'z')
-            dst[0] = (unsigned char)(dst[0] - 32);
+    uint64_t hash = RN_STRING_HASH_INIT;
+    for (size_t i = 0; i < s->len; ++i) {
+        unsigned char c = src[i];
+        if (mode == UPPER || (mode == TITLE && !i)) {
+            if (c >= 'a' && c <= 'z') c -= 32;
+        } else if (mode == SWAP) {
+            unsigned char lower = ascii_lower(c);
+            if (lower >= 'a' && lower <= 'z') c ^= 32;
+        } else c = ascii_lower(c);
+        dst[i] = c;
+        hash = rn_string_hash_byte(hash, c);
     }
-    rn_string_seal(result);
+    result->hash = hash;
+    /* :ascii preserves all high bytes and UTF-8 boundaries. */
+    result->chars = s->chars;
     result->frozen = recv.type == RN_SYMBOL;
     *out = rn_obj(recv.type, result);
     return true;
@@ -125,7 +123,7 @@ static bool case_transform(rn_State *L, StrBuf *buf, const String *s, Mapping mo
 
 static bool compare_case(rn_State *L, String *a, String *b, bool fold, Value *out) {
     if (!rn_charge(L, a->len) || !rn_charge(L, b->len)) return false;
-    if (!fold || (ascii_only(a) && ascii_only(b))) {
+    if (!fold || (rn_str_ascii(a) && rn_str_ascii(b))) {
         size_t n = a->len < b->len ? a->len : b->len;
         int cmp = 0;
         for (size_t i = 0; i < n && !cmp; i++)
@@ -197,7 +195,7 @@ bool rn_str_case(RN_METHOD_ARGS) {
         else return rn_fail(L, RN_ARGUMENT, "invalid option");
     }
     if (!rn_charge(L, s->len)) return false;
-    if (ascii || (!turkic && ascii_only(s))) return ascii_case(L, recv, mode, out);
+    if (ascii || (!turkic && rn_str_ascii(s))) return ascii_case(L, recv, mode, out);
     if (!case_transform(L, &buf, s, mode, turkic)) {
         sb_free(L, &buf);
         return false;

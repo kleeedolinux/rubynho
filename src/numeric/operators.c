@@ -1,5 +1,6 @@
 #include "num.h"
 #include "small.h"
+#include "string/str.h"
 
 static const char *const names[] = {
     [OP_ADD] = "+", [OP_SUB] = "-", [OP_MUL] = "*", [OP_DIV] = "/",
@@ -13,8 +14,22 @@ static const char *const names[] = {
 static bool send_op(rn_State *L, Op op, Value a, const Value *arg, Value *out)
 {
     size_t top = L->top;
+    /* A cached unmetered miss for String#+ can skip allocating the operator
+     * name. Class edits and GC invalidate dispatch. Never pass this weak
+     * name to a callback, and keep the original stack and depth guards. */
+    bool concat = op == OP_ADD && a.type == RN_STRING && arg && arg->type == RN_STRING;
+    if (concat && L->status == RN_OK && top < RN_STACK_MAX &&
+        L->depth < L->config.call_limit && !L->keyword_slot) {
+        size_t n = sizeof L->dispatch / sizeof *L->dispatch;
+        const DispatchEntry *entry = &L->dispatch[rn_string_hash("+", 1) % n];
+        if (entry->klass == L->classes[RN_STRING] && !entry->owner &&
+            rn_name_is(entry->name, "+") &&
+            (!L->natives->len || rn_table_get(L->natives, entry->name).type != RN_NATIVE))
+            return rn_str_concat(L, a.as.str, *arg, out);
+    }
     String *name = rn_string(L, names[op], strlen(names[op]));
     if (!name || !rn_push(L, rn_obj(RN_STRING, name))) return false;
+    if (concat) name->frozen = true;
     bool ok = rn_send(L, a, name, arg != NULL, arg, rn_nil(), out);
     L->top = top;
     return ok;
