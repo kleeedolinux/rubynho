@@ -84,6 +84,13 @@ bool obj_response(RN_METHOD_ARGS)
         return true;
     }
     if (L->status != RN_OK) return false;
+    if (recv.type == RN_USERDATA && L->user_methods) {
+        if (rn_usermethod(L, recv, key)) {
+            *out = rn_bool(true);
+            return true;
+        }
+        if (L->status != RN_OK) return false;
+    }
     if (rn_table_get(L->natives, key).type == RN_NATIVE || known(L, recv, key, priv)) {
         *out = rn_bool(true);
         return true;

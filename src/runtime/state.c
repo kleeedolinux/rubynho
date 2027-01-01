@@ -51,6 +51,7 @@ void rn_close(rn_State *L)
 {
     if (!L || L->busy || L->frame || L->depth || L->finalizing || L->writing) return;
     rn_destroy_heap(L);
+    rn_free_usermethods(L);
     rn_shapes_free(L);
     free(L->stack);
     free(L);

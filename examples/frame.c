@@ -16,7 +16,7 @@ static const char scene[] =
     "  def frame(display)\n"
     "    sprite=@sprite; i=0\n"
     "    while i<128; sprite.move(1,2); i+=1; end\n"
-    "    present(display, sprite.x, sprite.y)\n"
+    "    display.present(sprite.x, sprite.y)\n"
     "  end\n"
     "end\n"
     "Scene.new";
@@ -56,9 +56,8 @@ static int present(rn_State *L)
     void *data;
     int64_t x, y;
     if (rn_gettop(L) != 3) return rn_error(L, "present expects a display and two coordinates");
-    if (!rn_checkuserdata(L, 1, &display_type, &data) ||
+    if (!rn_checkpayload(L, 1, &display_type, sizeof(Display), &data) ||
         !rn_checkinteger(L, 2, &x) || !rn_checkinteger(L, 3, &y)) return -1;
-    if (rn_userdatasize(L, 1) != sizeof(Display)) return rn_error(L, "bad display size");
     if (x < 0 || x > 32767 || y < 0 || y > 32767) return rn_error(L, "out of bounds");
     Display *display = data;
     display->x = x;
@@ -82,7 +81,7 @@ int main(void)
     /* Keep the display in slot 1, the scene in slot 2 and :frame in slot 3. */
     Display *display = rn_newuserdata(L, sizeof *display, &display_type);
     if (display) *display = (Display){.released = &released};
-    bool ok = display && rn_register(L, "present", present) &&
+    bool ok = display && rn_setusermethod(L, &display_type, "present", present) &&
               rn_loadbytecode(L, image.data, image.used) == RN_OK &&
               rn_pcall(L, 0) == RN_OK && rn_pushsymbol(L, "frame");
     for (int i = 1; ok && i <= 120; ++i) {

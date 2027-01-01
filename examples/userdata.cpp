@@ -25,9 +25,7 @@ const rn_UserType counter_type{"Counter", destroy_counter};
 extern "C" int advance_counter(rn_State *L) noexcept {
     void *bytes = nullptr;
     if (rn_gettop(L) != 1) return rn_error(L, "advance expects one counter");
-    if (!rn_checkuserdata(L, 1, &counter_type, &bytes)) return -1;
-    if (rn_userdatasize(L, 1) != sizeof(Counter))
-        return rn_error(L, "invalid counter size");
+    if (!rn_checkpayload(L, 1, &counter_type, sizeof(Counter), &bytes)) return -1;
     auto &counter = *std::launder(static_cast<Counter *>(bytes));
     if (counter.value == INT64_MAX) return rn_error(L, "counter overflow");
     return rn_pushinteger(L, ++counter.value) ? 1 : -1;
@@ -42,8 +40,8 @@ int main() {
     void *bytes = rn_newuserdata(L, sizeof(Counter), &counter_type);
     if (bytes) ::new (bytes) Counter(destroyed);
     const bool ok = bytes && rn_setglobal(L, "$counter")
-        && rn_register(L, "advance", advance_counter)
-        && rn_eval(L, "advance($counter); advance($counter)") == RN_OK
+        && rn_setusermethod(L, &counter_type, "advance", advance_counter)
+        && rn_eval(L, "$counter.advance; $counter.advance") == RN_OK
         && rn_isinteger(L, -1);
     if (ok) std::printf("%" PRId64 "\n", rn_tointeger(L, -1));
     else std::fprintf(stderr, "%s\n", rn_lasterror(L));

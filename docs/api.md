@@ -206,7 +206,9 @@ Set `cfg.userdata` before opening the state and read it with `rn_userdata(L)`
 from native functions to access a host-owned context. The host manages its
 lifetime. The VM never frees this pointer.
 
-For an individual object, use [typed userdata](userdata.md). The VM owns
+For an individual object, use [typed userdata](userdata.md). Attach a
+callback to one type in the current state with `rn_setusermethod`.
+The receiver occupies slot 1, followed by the arguments. The VM owns
 its storage and invokes the descriptor's optional finalizer once. The C++
 example builds with `make userdata`.
 

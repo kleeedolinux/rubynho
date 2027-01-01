@@ -12,7 +12,11 @@ Pass data through stack values, never through string interpolation into source.
 Treat each C function registered in a state as a capability available to all
 code in that state. A guest can invoke registered functions by name, including
 via dynamic dispatch. Validate argument types, sizes, permissions and rates
-inside the callback. Keep secrets out of Ruby values and diagnostics.
+inside the callback. Use [typed methods](userdata.md#registering-methods-per-type)
+to require possession of a userdata receiver in this state. All holders
+of an instance with the matching descriptor can call its methods. Check
+the instance's own permissions in the callback. Keep secrets out of Ruby
+values and diagnostics.
 
 Accept [serialized bytecode](bytecode.md) only from your own trusted build
 pipeline. The format verifier and checksum help catch malformed images.

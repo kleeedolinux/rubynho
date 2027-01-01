@@ -14,32 +14,47 @@ int rn_error(rn_State *L, const char *message) {
     return -1;
 }
 
-bool rn_invoke_native(rn_State *L, rn_CFunction fn, int argc, const Value *argv, Value *out) {
+static bool invoke_callback(rn_State *L, rn_CFunction fn, const Value *receiver,
+                            int argc, const Value *argv, Value *out) {
     if (!fn || argc < 0 || (!argv && argc))
         return rn_fail(L, RN_API, "invalid native call");
-    if ((size_t)argc > RN_STACK_MAX - L->top)
+    size_t extra = receiver ? 2 : 0, room = RN_STACK_MAX - L->top;
+    if (room < extra || (size_t)argc > room - extra)
         return rn_fail(L, RN_LIMIT, "native argument stack limit exceeded");
     if (!rn_enter(L)) return false;
 
-    /* The caller's args remain roots even if the callback clears its stack.
-     * A nested protected call creates another independent window. */
+    /* Pin a method receiver below the callback's window even if the
+     * callback clears all its visible slots and collects. */
     size_t base = L->base, top = L->top;
-    if (argc) memmove(L->stack + top, argv, (size_t)argc * sizeof(Value));
-    L->base = top;
-    L->top += (size_t)argc;
+    if (argc) memmove(L->stack + top + extra, argv, (size_t)argc * sizeof(Value));
+    if (receiver) {
+        L->stack[top] = *receiver;
+        L->stack[top + 1] = *receiver;
+    }
+    L->base = top + (receiver != NULL);
+    L->top += extra + (size_t)argc;
     bool previous = L->callback_keywords;
     L->callback_keywords = argc && L->keyword_slot == &argv[argc - 1];
     int results = fn(L);
     L->callback_keywords = previous;
     if (L->status == RN_OK) {
         if (results == 0) *out = rn_nil();
-        else if (results == 1 && L->top > top) *out = L->stack[L->top - 1];
+        else if (results == 1 && L->top > L->base) *out = L->stack[L->top - 1];
         else rn_fail(L, RN_API, "invalid native result count");
     }
     L->top = top;
     L->base = base;
     rn_leave(L);
     return L->status == RN_OK;
+}
+
+bool rn_invoke_native(rn_State *L, rn_CFunction fn, int argc, const Value *argv, Value *out) {
+    return invoke_callback(L, fn, NULL, argc, argv, out);
+}
+
+bool rn_invoke_usermethod(rn_State *L, Value receiver, rn_CFunction fn, int argc,
+                          const Value *argv, Value *out) {
+    return invoke_callback(L, fn, &receiver, argc, argv, out);
 }
 
 bool rn_begin_call(rn_State *L) {

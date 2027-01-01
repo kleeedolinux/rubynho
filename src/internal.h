@@ -171,6 +171,7 @@ struct rn_State {
     DispatchEntry dispatch[8];
     CallSite sites[16];
     struct ShapeTable *shapes;
+    struct UserMethods *user_methods;
 };
 
 static inline void rn_invalidate_dispatch(rn_State *L) {
@@ -180,6 +181,10 @@ static inline void rn_invalidate_dispatch(rn_State *L) {
 void rn_shapes_free(rn_State *L);
 Value *rn_shape_slot(rn_State *L, Value self, String *name);
 void rn_finalize_userdata(rn_State *L, Obj *o);
+void rn_free_usermethods(rn_State *L);
+rn_CFunction rn_usermethod(rn_State *L, Value receiver, const String *name);
+bool rn_invoke_usermethod(rn_State *L, Value receiver, rn_CFunction fn, int argc,
+                          const Value *argv, Value *out);
 bool rn_begin_call(rn_State *L);
 bool rn_verify_bytecode(rn_State *L, const Function *fn);
 

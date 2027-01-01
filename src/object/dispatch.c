@@ -149,6 +149,11 @@ bool rn_send(RN_METHOD_ARGS)
         return obj_invoke(L, recv, owner, method, argc, argv, block, out);
     }
     if (L->status != RN_OK) return false;
+    if (recv.type == RN_USERDATA && L->user_methods) {
+        rn_CFunction fn = rn_usermethod(L, recv, name);
+        if (fn) return rn_invoke_usermethod(L, recv, fn, argc, argv, out);
+        if (L->status != RN_OK) return false;
+    }
     if (L->natives->len) {
         if (name->len >= 64 && !rn_charge(L, name->len / 64)) return false;
         method = rn_table_get(L->natives, name);

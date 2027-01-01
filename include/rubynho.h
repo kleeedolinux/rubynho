@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define RN_VERSION "0.7.0"
+#define RN_VERSION "0.8.0"
 typedef struct rn_State rn_State;
 typedef enum {
     RN_OK, RN_SYNTAX, RN_RUNTIME, RN_TYPE, RN_ARGUMENT, RN_NAME,
@@ -63,6 +63,11 @@ void *rn_newuserdata(rn_State *L, size_t size, const rn_UserType *type);
 void *rn_touserdata(const rn_State *L, int index, const rn_UserType *type);
 size_t rn_userdatasize(const rn_State *L, int index);
 bool rn_checkuserdata(rn_State *L, int index, const rn_UserType *type, void **out);
+/* Require descriptor identity and an exact payload size. */
+bool rn_checkpayload(rn_State *L, int index, const rn_UserType *type, size_t size, void **out);
+/* Register a method on this type in this state. Slot 1 is the receiver.
+ * A null callback removes the registration. */
+bool rn_setusermethod(rn_State *L, const rn_UserType *type, const char *name, rn_CFunction fn);
 void rn_close(rn_State *L);
 void rn_gc(rn_State *L);
 /* Start or continue a cycle. Zero requests 64 units. True on completion. */

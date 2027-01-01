@@ -25,9 +25,7 @@ static const rn_UserType point_type = {"Point", NULL};
 static int length_squared(rn_State *L) {
     void *bytes;
     if (rn_gettop(L) != 1) return rn_error(L, "expected one point");
-    if (!rn_checkuserdata(L, 1, &point_type, &bytes)) return -1;
-    if (rn_userdatasize(L, 1) != sizeof(Point))
-        return rn_error(L, "invalid point size");
+    if (!rn_checkpayload(L, 1, &point_type, sizeof(Point), &bytes)) return -1;
     const Point *p = bytes;
     return rn_pushnumber(L, p->x * p->x + p->y * p->y) ? 1 : -1;
 }
@@ -38,8 +36,8 @@ int main(void) {
     Point *point = rn_newuserdata(L, sizeof(Point), &point_type);
     if (point) *point = (Point){3, 4};
     bool ok = point && rn_setglobal(L, "$origin")
-        && rn_register(L, "length_squared", length_squared)
-        && rn_eval(L, "length_squared($origin)") == RN_OK;
+        && rn_setusermethod(L, &point_type, "length_squared", length_squared)
+        && rn_eval(L, "$origin.length_squared") == RN_OK;
     if (ok) printf("%.0f\n", rn_tonumber(L, -1));
     else fprintf(stderr, "%s\n", rn_lasterror(L));
     rn_close(L);
@@ -58,6 +56,30 @@ c++ -std=c++17 -Iinclude examples/userdata.cpp build/librubynho.a -lm -o build/c
 ./build/counter
 ```
 
+## Registering methods per type
+
+`rn_setusermethod(L, &point_type, "length_squared", length_squared)`
+makes the method available to every value with that exact descriptor in
+this state. A callback receives the object in slot 1 and the explicit
+arguments starting at slot 2. A keyword Hash stays last. Check its presence
+with `rn_haskeywords`. A method can call Ruby again, clear its visible stack
+or collect. The receiver stays rooted until the callback returns.
+
+Names are copied. Registration replaces any previous function for this
+descriptor and name. To remove it, pass `NULL` instead of the function.
+Removal is also valid inside that callback. It affects future calls,
+including sends from already compiled code. An invocation already running
+finishes normally. The registration table is charged to the state and
+released when its last method is removed or the state closes.
+
+Lookup checks Ruby methods first, then this descriptor, then functions
+registered with `rn_register` and built-ins. Removing a typed method can
+expose a different implementation with the same name. A Ruby definition
+can shadow a typed method. Always enforce host permissions in the
+callback. `send`, `public_send` and `respond_to?` use the current
+registrations. Saved bytecode contains no callbacks or host pointers.
+Register methods on the destination state before running a saved scene.
+
 ## Ownership and checks
 
 - `rn_newuserdata(L, size, &type)` pushes a value and returns its address.
@@ -69,7 +91,8 @@ c++ -std=c++17 -Iinclude examples/userdata.cpp build/librubynho.a -lm -o build/c
 - `rn_touserdata` returns `NULL` for a missing or mismatched value.
   `rn_checkuserdata` reports `RN_TYPE` on mismatch and leaves its destination
   untouched. `rn_userdatasize` reports zero for other values as well as empty
-  userdata. Check the descriptor before using the byte count.
+  userdata. For a fixed layout, `rn_checkpayload` checks both the descriptor
+  and exact byte count, preserving the output pointer on failure.
 - The pointer stays stable while the value remains reachable. A stack slot,
   global, Ruby object or [host reference](api.md#keeping-values-across-calls)
   can keep it alive. The collector ignores pointers embedded in raw bytes.
