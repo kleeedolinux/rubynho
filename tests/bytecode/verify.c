@@ -120,12 +120,42 @@ static void functions(rn_State *L) {
     compile(L, "begin; return 42; rescue; retry; ensure; 1; end");
 }
 
+static void pattern_operands(rn_State *L) {
+    Function *f = compile(L, "item in {x:, y:}");
+    size_t pc = 0;
+    while (pc < f->count && f->code[pc].op != OP_DECONSTRUCT) ++pc;
+    assert(pc < f->count);
+    Insn original = f->code[pc];
+    assert(original.flags == RN_PATTERN_KEYS && original.b == 2);
+    f->code[pc].a = UINT32_MAX;
+    rejected(L, f);
+    f->code[pc] = original;
+    f->code[pc].b = UINT16_MAX;
+    rejected(L, f);
+    f->code[pc] = original;
+    f->code[pc].flags = RN_PATTERN_HASH;
+    rejected(L, f);
+    f->code[pc].b = 0;
+    f->code[pc].flags = RN_PATTERN_ARRAY;
+    rejected(L, f);
+    f->code[pc].flags = 255;
+    rejected(L, f);
+    f->code[pc] = original;
+    Value *key = &f->constants[original.a + 1], saved = *key;
+    *key = rn_int(42);
+    rejected(L, f);
+    *key = saved;
+    assert(rn_verify_bytecode(L, f));
+    compile(L, "case [1, 2]; in [*, 2, *xs]; xs; else; nil; end");
+}
+
 int main(void) {
     rn_State *L = rn_open();
     assert(L);
     instructions(L);
     flow(L);
     functions(L);
+    pattern_operands(L);
     Function *fn = compile(L, "1 + 2");
     size_t used = L->stats.memory_used;
     L->remaining = 0;
