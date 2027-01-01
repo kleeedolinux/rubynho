@@ -126,8 +126,18 @@ static void destroy(rn_State *L, Obj *o)
     rn_resize(L, o, o->size, 0);
 }
 
+void rn_release_spares(rn_State *L)
+{
+    while (L->spare_arrays) {
+        Obj *cell = L->spare_arrays;
+        L->spare_arrays = cell->next;
+        rn_resize(L, cell, cell->size, 0);
+    }
+}
+
 void rn_destroy_heap(rn_State *L)
 {
+    rn_release_spares(L);
     while (L->objects) {
         Obj *dead = L->objects;
         L->objects = dead->next;
@@ -135,9 +145,10 @@ void rn_destroy_heap(rn_State *L)
     }
 }
 
-void rn_gc(rn_State *L)
+static void collect_heap(rn_State *L, bool automatic)
 {
     if (!L || L->writing || L->initializing) return;
+    rn_release_spares(L);
     memset(L->dispatch, 0, sizeof L->dispatch);
     gc_values(L, L->stack, L->top);
     for (Frame *f = L->frame; f; f = f->prev) {
@@ -166,6 +177,12 @@ void rn_gc(rn_State *L)
         L->gray = o->gray;
         gc_trace(L, o);
     }
+    /* A run of short-lived arrays with the same inline capacity can reuse
+     * its cells for one collection cycle. Never retain an external buffer,
+     * a live reference, or any storage on an explicit host collection. */
+    size_t retained = 0;
+    size_t allowance = automatic ? L->config.memory_limit / 32 : 0;
+    if (allowance > 65536) allowance = 65536;
     Obj **link = &L->objects;
     while (*link) {
         Obj *o = *link;
@@ -174,22 +191,41 @@ void rn_gc(rn_State *L)
             link = &o->next;
         } else {
             *link = o->next;
-            destroy(L, o);
+            if (o->type == RN_ARRAY && o->size <= allowance - retained &&
+                (!L->spare_arrays || L->spare_arrays->size == o->size) &&
+                rn_array_embedded((Array *)o)) {
+                o->next = L->spare_arrays;
+                L->spare_arrays = o;
+                retained += o->size;
+            } else destroy(L, o);
         }
     }
     L->stats.collections++;
     /* Double the live heap while small, then use smaller proportional
      * growth. Keep a gap near the quota to avoid rescanning on every op. */
-    size_t used = L->stats.memory_used;
+    size_t used = L->stats.memory_used - retained;
     size_t room = L->config.memory_limit - used;
     size_t growth = used < 262144 ? used : used / 2;
     if (growth > room / 2) growth = room / 2;
     if (growth < 8192) growth = room < 8192 ? room : 8192;
+    /* Keep headroom for unrelated allocations without immediately
+     * triggering another collection on a full list of spare cells. */
+    while (retained > growth - growth / 8) {
+        Obj *cell = L->spare_arrays;
+        L->spare_arrays = cell->next;
+        retained -= cell->size;
+        rn_resize(L, cell, cell->size, 0);
+    }
     L->gc_threshold = used + growth;
     if (!room) L->gc_threshold = SIZE_MAX;
 }
 
+void rn_gc(rn_State *L)
+{
+    collect_heap(L, false);
+}
+
 void rn_safepoint(rn_State *L)
 {
-    if (L->stats.memory_used >= L->gc_threshold) rn_gc(L);
+    if (L->stats.memory_used >= L->gc_threshold) collect_heap(L, true);
 }

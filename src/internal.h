@@ -141,7 +141,7 @@ struct rn_State {
     uint64_t remaining;
     atomic_bool interrupted;
     bool initializing, writing, callback_keywords;
-    Obj *objects, *gray;
+    Obj *objects, *gray, *spare_arrays;
     size_t gc_threshold;
     Hash *globals, *constants, *natives, *registry;
     int64_t next_ref;
@@ -161,6 +161,7 @@ struct rn_State {
 bool rn_fail(rn_State *L, rn_Status status, const char *fmt, ...);
 bool rn_reserve(rn_State *L, size_t bytes);
 void rn_release(rn_State *L, size_t bytes);
+void rn_release_spares(rn_State *L);
 void *rn_resize(rn_State *L, void *ptr, size_t old_size, size_t new_size);
 void *rn_alloc_obj(rn_State *L, rn_Type type, size_t size);
 String *rn_string_new(rn_State *L, size_t len);

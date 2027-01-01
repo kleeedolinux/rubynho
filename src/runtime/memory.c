@@ -5,6 +5,8 @@
  * unsuccessful growth leaves the caller's old allocation intact. */
 bool rn_reserve(rn_State *L, size_t bytes)
 {
+    if (bytes > L->config.memory_limit - L->stats.memory_used && L->spare_arrays)
+        rn_release_spares(L);
     if (bytes > L->config.memory_limit - L->stats.memory_used)
         return rn_fail(L, RN_MEMORY, "memory limit exceeded");
     L->stats.memory_used += bytes;
@@ -46,12 +48,21 @@ void *rn_alloc_obj(rn_State *L, rn_Type type, size_t size)
         rn_fail(L, RN_MEMORY, "invalid object size");
         return NULL;
     }
-    if (!rn_reserve(L, size)) return NULL;
-    Obj *obj = calloc(1, size);
-    if (!obj) {
-        rn_release(L, size);
-        rn_fail(L, RN_MEMORY, "allocation failed");
-        return NULL;
+    Obj *obj;
+    if (type == RN_ARRAY && L->spare_arrays && L->spare_arrays->size == size) {
+        /* Retained cells are already charged to this state. Never expose
+         * references or lengths left behind by an earlier array. */
+        obj = L->spare_arrays;
+        L->spare_arrays = obj->next;
+        memset(obj, 0, size);
+    } else {
+        if (!rn_reserve(L, size)) return NULL;
+        obj = calloc(1, size);
+        if (!obj) {
+            rn_release(L, size);
+            rn_fail(L, RN_MEMORY, "allocation failed");
+            return NULL;
+        }
     }
     obj->size = (uint32_t)size;
     obj->type = (uint8_t)type;
