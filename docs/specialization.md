@@ -16,9 +16,9 @@ in the same dispatch.
 | `if i < limit` | Consume the boolean and select the next instruction |
 
 The checks cover operand types, local and constant indices, lexical depth,
-flags, instruction bounds and the original stack peak. If the arithmetic
-would overflow, needs Ruby floor division, or otherwise requires the
-general implementation, execution continues through the ordinary VM.
+flags, instruction bounds and the original stack peak. Signed division
+and remainder use Ruby's floor convention. Overflow, division by zero
+and unsupported operations fall back to the ordinary VM.
 Taken jumps unwind rescue handlers as usual.
 
 Each original instruction still costs one unit and polls for interruption.
@@ -40,9 +40,9 @@ A pair with its binary operation contributes two, a conditional jump raises
 the count to three, and a store plus discard raises it to four. These units
 are already included in `instructions`. JIT batches have separate counters.
 
-The following workload uses integer division, which also keeps it in the
-interpreter when loop compilation is enabled. Its expected output is
-`35713785715`.
+Run `build/rubynho --no-jit --stats bench/division.rb` to inspect the
+interpreter on the following workload. With the default JIT, Rubynho
+0.4.1 also compiles the loop. Its expected output is `35713785715`.
 
 ```ruby
 i = 0

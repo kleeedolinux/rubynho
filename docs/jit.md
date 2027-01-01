@@ -31,9 +31,15 @@ On the 32nd taken backedge, the compiler tries to lower a loop
 with one exit comparison (`<`, `<=`, `>`, `>=`, `==`, or `!=`).
 Supported operands include signed 64-bit integer constants and locals
 in the current scope. Operations include assignment, addition,
-subtraction, multiplication, negation, bitwise operations, and remainders
-with a positive constant divisor. Allocation, captured outer variables
+subtraction, multiplication, signed floor division, negation, bitwise
+operations and remainders with a positive constant divisor. Allocation, captured outer variables
 and general method calls continue in the VM.
+
+Integer division accepts constants and computed divisors of either sign.
+For example, `-7 / 3` and `7 / -3` both produce `-3`. A zero divisor
+or `INT64_MIN / -1` exits before the C division. The interpreter replays
+that iteration to raise `ZeroDivisionError` or promote the result to a
+larger integer. Earlier completed iterations keep their writes and charges.
 
 For a straight-line loop over one array local, the portable evaluator can
 compile integer reads and one in-bounds integer write per iteration. It
@@ -61,7 +67,7 @@ references remain in C and never enter generated machine code.
 The portable evaluator supports one additional integer comparison in
 the loop body, such as an `if` or `unless`. It compiles both paths,
 executes the common prefix once per iteration, and runs only the selected
-branch. Native mode uses the portable evaluator for these branches and
+branch. Native mode uses the portable evaluator for these branches, division and
 for remainder operations whose divisors are not powers of two.
 
 Each function tracks at most eight loops, each up to 128 bytecodes
@@ -72,7 +78,7 @@ with eight locals, eight constants and 16 temporary values.
 | `jit_compiles` | Verified traces produced |
 | `jit_entries` | Trace batches started, portable and native |
 | `jit_native_entries` | Batches actually executed by the native backend |
-| `jit_exits` | Batches ending early on a comparison or arithmetic overflow |
+| `jit_exits` | Batches ending early, including failed guards and arithmetic exceptions |
 
 A trace can compile but never run if a local fails its integer type check.
 A zero native entry count can also indicate unsupported hardware,
