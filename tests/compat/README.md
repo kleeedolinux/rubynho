@@ -3,7 +3,10 @@
 Each snippet runs once with `--jit` and once with `--no-jit` in a fresh process.
 A pass requires exit status zero and byte-for-byte expected stdout both times.
 These selected examples cover part of the Ruby language and core library.
-They provide a regression count, not a percentage of language conformance.
+The reported counts apply only to these examples.
+
+Run `make compat` for the full strict suite. Both `make test` and `make sanitize`
+also run this suite. To test a specific binary, choose a mode below.
 
 ```sh
 sh tests/compat/run.sh build/rubynho             # baseline
