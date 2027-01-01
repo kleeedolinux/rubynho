@@ -198,7 +198,7 @@ bool rn_str_replace(RN_METHOD_ARGS) {
     /* Keep both ASCII pages resident and one page for wider characters. */
     uint32_t pages[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
     uint32_t map[3][64];
-    uint64_t masks[3];
+    uint64_t masks[3] = {0};
     bool byte_complement = false, ascii = true;
     if (tr && !tr_s && argv[0].as.str->len > 1 && argv[0].as.str->data[0] == '^') {
         for (size_t i = 0; i < s->len && ascii; ++i)

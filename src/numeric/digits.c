@@ -17,8 +17,9 @@ static unsigned digit_value(char c)
 
 static bool valid_base(rn_State *L, int base)
 {
-    return (base >= 2 && base <= 36)
-        || rn_fail(L, RN_ARGUMENT, "invalid radix %d", base);
+    if (base >= 2 && base <= 36) return true;
+    rn_fail(L, RN_ARGUMENT, "invalid radix %d", base);
+    return false;
 }
 
 /* Number of bits per digit for power-of-two bases. */
@@ -215,8 +216,8 @@ String *rn_big_string(rn_State *L, BigInt *n, int base)
     if (!rn_charge(L, count)) return NULL;
     unsigned radix = (unsigned)base, bits = digit_bits(radix);
     /* floor(log2(radix)) gives a safe upper bound on the digit count. */
-    unsigned lower = 0;
-    for (unsigned d = radix; d > 1; d >>= 1) ++lower;
+    unsigned lower = 1;
+    for (unsigned d = radix >> 1; d > 1; d >>= 1) ++lower;
     size_t cap = (count * 32 + lower - 1) / lower + 1;
     size_t scratch = bits ? 0 : count * sizeof(uint32_t);
     uint32_t *tmp = rn_resize(L, NULL, 0, scratch + cap);

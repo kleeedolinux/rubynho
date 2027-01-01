@@ -114,6 +114,7 @@ bool rn_super(rn_State *L, Class *owner, Value recv, String *name,
     Class *start = owner->super;
     bool singleton = false;
     if (recv.type == RN_CLASS) {
+        if (!recv.as.klass) return rn_fail(L, RN_TYPE, "invalid class receiver");
         /* Class methods follow the receiving class's singleton ancestry.
          * A method defined on Class itself follows normal inheritance. */
         for (Class *at = recv.as.klass; at; at = at->super) {

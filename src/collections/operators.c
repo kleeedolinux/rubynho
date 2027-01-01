@@ -95,8 +95,10 @@ static bool plus(rn_State *L, const Array *a, const Array *b, Value *out)
     if (!rn_charge(L, len)) return false;
     Array *result = rn_array(L, len);
     if (!result) return false;
-    if (a->len) memcpy(result->items, a->items, a->len * sizeof(Value));
-    if (b->len) memcpy(result->items + a->len, b->items, b->len * sizeof(Value));
+    if (len) {
+        if (a->len) memcpy(result->items, a->items, a->len * sizeof(Value));
+        if (b->len) memcpy(result->items + a->len, b->items, b->len * sizeof(Value));
+    }
     result->len = len;
     *out = rn_obj(RN_ARRAY, result);
     return true;
@@ -125,9 +127,10 @@ static bool sets(rn_State *L, enum SetOp op, const Array *a,
                 if (index == SIZE_MAX && !rn_hash_set(L, seen, item, item)) return false;
             }
         }
-        Array *result = rn_array(L, seen->len);
+        size_t count = seen->len;
+        Array *result = rn_array(L, count);
         if (!result) return false;
-        for (size_t i = 0; i < seen->len; ++i)
+        for (size_t i = 0; i < count; ++i)
             result->items[result->len++] = seen->entries[i].value;
         *out = rn_obj(RN_ARRAY, result);
         return true;

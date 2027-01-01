@@ -5,8 +5,11 @@ bool col_as_index(rn_State *L, Value v, int64_t *index)
     if (v.type == RN_INTEGER) *index = v.as.i;
     else if (v.type == RN_FLOAT && v.as.f >= -0x1p63 && v.as.f < 0x1p63)
         *index = (int64_t)v.as.f;
-    else if (rn_isnum(v)) return rn_fail(L, RN_RANGE, "array index out of range");
-    else return rn_fail(L, RN_TYPE, "expected an Integer");
+    else {
+        if (rn_isnum(v)) rn_fail(L, RN_RANGE, "array index out of range");
+        else rn_fail(L, RN_TYPE, "expected an Integer");
+        return false;
+    }
     return true;
 }
 

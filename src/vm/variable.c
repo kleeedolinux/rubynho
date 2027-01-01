@@ -22,9 +22,10 @@ static bool definition(rn_State *L, Frame *f, Insn insn, Value entry)
         }
         if ((insn.flags & 2) && recv.type == RN_NIL)
             return rn_fail(L, RN_TYPE, "superclass must be a Class");
-        Class *klass;
+        Class *klass = NULL;
         if (!rn_open_class(L, owner, recv, body, insn.b != 0, &klass))
             return false;
+        if (!klass) return rn_vm_bad(L);
         Value self = rn_obj(RN_CLASS, klass);
         if (!rn_execute(L, body, self, klass, NULL, 0, NULL, rn_nil(), &result))
             return false;

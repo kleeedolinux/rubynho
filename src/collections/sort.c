@@ -28,12 +28,14 @@ static bool sort_array(rn_State *L, Array *a, Value block, bool by, bool bang, V
 {
     const size_t n = a->len, stride = by ? 2 : 1;
     if (!rn_charge(L, n)) return false;
+    if (n > SIZE_MAX / sizeof(Value) / stride)
+        return rn_fail(L, RN_RANGE, "sort workspace too large");
     size_t len = n * stride;
     Array *src = rn_array(L, len);
     if (!src || !rn_push(L, rn_obj(RN_ARRAY, src))) return false;
     if (by) {
-        for (size_t i = 0; i < n; i++) {
-            src->items[src->len++] = a->items[i];
+        for (size_t i = 0; i < len; i += 2) {
+            src->items[src->len++] = a->items[i / 2];
             src->items[src->len++] = rn_nil();
         }
         for (size_t i = 0; i < len; i += 2) {
@@ -45,7 +47,7 @@ static bool sort_array(rn_State *L, Array *a, Value block, bool by, bool bang, V
         src->len = n;
     }
     Array *dst = NULL;
-    if (n > 1) {
+    if (len > stride) {
         dst = rn_array(L, len);
         if (!dst || !rn_push(L, rn_obj(RN_ARRAY, dst))) return false;
     }
@@ -72,7 +74,7 @@ static bool sort_array(rn_State *L, Array *a, Value block, bool by, bool bang, V
         dst = tmp;
     }
     if (by) {
-        for (size_t i = 0; i < n; i++) src->items[i] = src->items[i * 2];
+        for (size_t i = 0; i < len; i += 2) src->items[i / 2] = src->items[i];
         src->len = n;
     }
     if (bang) {

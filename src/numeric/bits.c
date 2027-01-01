@@ -106,6 +106,10 @@ static bool shift(rn_State *L, bool left, Value a, Value b, Value *out)
     }
     uint32_t ax[2];
     NumView x = num_view(a, ax);
+    if (!x.len) {
+        *out = rn_int(0);
+        return true;
+    }
     uint64_t whole = count / 32;
     unsigned bits = (unsigned)(count % 32);
     if (!left && whole >= x.len) {

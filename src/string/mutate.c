@@ -65,7 +65,7 @@ static bool mutate_append(rn_State *L, String *s, int argc, const Value *argv) {
     if (!rn_charge(L, len - s->len)) return false;
     String *data = s->storage;
     size_t cap = data ? data->obj.size - sizeof(String) - 1 : 0;
-    if (len > cap) {
+    if (!data || len > cap) {
         if (!rn_charge(L, s->len)) return false;
         size_t desired = cap ? cap : 32;
         if (desired < len && desired <= (UINT32_MAX - sizeof(String) - 1) / 2)

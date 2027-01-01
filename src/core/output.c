@@ -36,6 +36,7 @@ static bool puts_array(rn_State *L, Array *root)
     path[0] = (struct Cursor){root, 0};
     while (depth) {
         struct Cursor *current = &path[depth - 1];
+        if (!current->array) return rn_fail(L, RN_TYPE, "invalid array in puts");
         if (current->index >= current->array->len) {
             --L->top;
             depth--;
