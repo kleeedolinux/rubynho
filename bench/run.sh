@@ -74,6 +74,9 @@ benchmark dispatch 750000
 benchmark arrays 79897432896
 benchmark gc 5000050000
 benchmark strings 588890
+benchmark polymorphic 375000
+benchmark fields 1250000
+benchmark division 35713785715
 if [ -z "${BASELINE:-}" ]; then
     printf '%s\n' '* Requested JIT backend was not entered during an untimed check.'
 fi

@@ -49,6 +49,49 @@ output are identical. Each column reports the median elapsed milliseconds
 for one build, including process startup. This mode only compares the two
 Rubynho builds. Use the default mode for an external mruby comparison.
 
+## Paired measurements for 0.3.0
+
+On macOS arm64 with Apple Clang 21 and `-O3`, we compared `eb508f3` with
+`1f568c0` using 21 alternating trials per executable and the default JIT.
+The last three workloads were run in a second batch with the same paired
+runner. A negative percentage means less elapsed time. All checksums and
+work counts matched. System load varied, so small differences need more
+measurements on the target host.
+
+| Script | 0.2.0 (ms) | 0.3.0 (ms) | Change |
+| --- | ---: | ---: | ---: |
+| startup | 3.69 | 3.76 | +1.9% |
+| integers | 6.76 | 6.73 | -0.4% |
+| branches | 14.07 | 13.80 | -1.9% |
+| recursion | 21.29 | 20.47 | -3.9% |
+| dispatch | 42.78 | 42.44 | -0.8% |
+| arrays | 12.38 | 13.08 | +5.7% |
+| gc | 24.98 | 24.99 | +0.0% |
+| strings | 50.43 | 46.73 | -7.3% |
+| polymorphic | 77.96 | 71.58 | -8.2% |
+| fields | 61.09 | 62.30 | +2.0% |
+| division | 280.87 | 213.02 | -24.2% |
+
+The polymorphic loop alternates two receiver classes at one instruction.
+The new VM recorded 249,998 hits in 250,000 calls to `amount`. The sprite
+workload recorded 1,500,002 shape hits across eight fields. That count
+measures successful lookups and the elapsed time still rose slightly.
+Integer division keeps the last loop in the interpreter, where the VM
+specialized 35,000,003 of the 48,500,017 charged instructions. The array
+loop was slower in this sample.
+
+## Scheduling and pauses
+
+`make bench-pauses` keeps 25,000 strings reachable, drops another 25,000
+and measures the collector in a fresh state. Each mode has a warmup, then
+21 timed cycles with alternating order. The host does no script work between
+steps. Under the same platform and compiler settings, the median longest
+call in each cycle fell from 978 µs for full collection to 68 µs for steps
+of 32 work units. Median total time in collector calls rose from 978 µs to
+1,118 µs across 1,617 steps. The per-call measurements include scheduling
+noise. Repeated trials produced different maxima. This benchmark does not
+predict frame times for a particular game.
+
 ## Paired measurements for 0.2.0
 
 On macOS arm64 with Apple Clang 21 and `-O3`, the following medians
@@ -111,7 +154,7 @@ build/rubynho --stats bench/gc.rb
 build/tiny/rubynho --memory 32768 --stats bench/gc.rb
 ```
 
-In 0.2.0 the default VM peaked at 95,515 tracked bytes with 167 collections.
-The compact VM under a 32 KiB limit peaked at 27,323 bytes with 971
+In 0.3.0 the default VM peaked at 97,916 tracked bytes with 163 collections.
+The compact VM under a 32 KiB limit peaked at 28,524 bytes with 971
 collections. Smaller limits trade memory for more frequent full collections.
 These numbers exclude host allocations and process overhead.
