@@ -30,6 +30,19 @@ extern "C" int advance_counter(rn_State *L) noexcept {
     if (counter.value == INT64_MAX) return rn_error(L, "counter overflow");
     return rn_pushinteger(L, ++counter.value) ? 1 : -1;
 }
+
+extern "C" int read_counter(rn_State *L) noexcept {
+    void *bytes = nullptr;
+    if (rn_gettop(L) != 1) return rn_error(L, "value takes no arguments");
+    if (!rn_checkpayload(L, 1, &counter_type, sizeof(Counter), &bytes)) return -1;
+    const auto &counter = *std::launder(static_cast<Counter *>(bytes));
+    return rn_pushinteger(L, counter.value) ? 1 : -1;
+}
+
+constexpr rn_UserMethod methods[] = {
+    {"advance", advance_counter},
+    {"value", read_counter},
+};
 } // namespace
 
 int main() {
@@ -40,9 +53,9 @@ int main() {
     void *bytes = rn_newuserdata(L, sizeof(Counter), &counter_type);
     if (bytes) ::new (bytes) Counter(destroyed);
     const bool ok = bytes && rn_setglobal(L, "$counter")
-        && rn_setusermethod(L, &counter_type, "advance", advance_counter)
-        && rn_eval(L, "$counter.advance; $counter.advance") == RN_OK
-        && rn_isinteger(L, -1);
+        && rn_setusermethods(L, &counter_type, methods, sizeof methods / sizeof *methods)
+        && rn_eval(L, "$counter.advance; $counter.advance; $counter.value") == RN_OK
+        && rn_isinteger(L, -1) && rn_tointeger(L, -1) == 42;
     if (ok) std::printf("%" PRId64 "\n", rn_tointeger(L, -1));
     else std::fprintf(stderr, "%s\n", rn_lasterror(L));
     rn_close(L);

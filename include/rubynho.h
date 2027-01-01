@@ -75,6 +75,14 @@ bool rn_checkpayload(rn_State *L, int index, const rn_UserType *type, size_t siz
 /* Register a method on this type in this state. Slot 1 is the receiver.
  * A null callback removes the registration. */
 bool rn_setusermethod(rn_State *L, const rn_UserType *type, const char *name, rn_CFunction fn);
+/* Apply a counted table atomically. NULL callbacks remove methods, and
+ * the last entry for a repeated name wins. Names are copied by the state. */
+typedef struct {
+    const char *name;
+    rn_CFunction fn;
+} rn_UserMethod;
+bool rn_setusermethods(rn_State *L, const rn_UserType *type,
+                       const rn_UserMethod *methods, size_t count);
 void rn_close(rn_State *L);
 void rn_gc(rn_State *L);
 /* Start or continue a cycle. Zero requests 64 units. True on completion. */

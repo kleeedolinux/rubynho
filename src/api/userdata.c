@@ -157,78 +157,146 @@ enum { USER_BUCKETS = 16 };
 struct UserMethods {
     size_t count;
     UserMethod *buckets[USER_BUCKETS];
+    const UserMethod *hot;
+    size_t hot_cost;
 };
 
-static void drop_method(rn_State *L, UserMethod **slot) {
+static UserMethod *registered_method(const struct UserMethods *table, const rn_UserType *type,
+                                     const char *name, size_t len, uint64_t hash) {
+    for (UserMethod *m = table->buckets[hash % USER_BUCKETS]; m; m = m->next)
+        if (m->type == type && m->hash == hash && m->len == len && !memcmp(m->name, name, len))
+            return m;
+    return NULL;
+}
+
+static void drop_method(rn_State *L, struct UserMethods *table, UserMethod **slot) {
     UserMethod *m = *slot;
     *slot = m->next;
     rn_resize(L, m, sizeof *m + m->len, 0);
-    --L->user_methods->count;
+    --table->count;
+}
+
+/* Only the prefix before each old bucket head belongs to a pending batch. */
+static void release_methods(rn_State *L, struct UserMethods *table, const struct UserMethods *old) {
+    for (size_t i = 0; i < USER_BUCKETS; ++i) {
+        UserMethod *stop = old ? old->buckets[i] : NULL;
+        while (table->buckets[i] != stop) drop_method(L, table, &table->buckets[i]);
+    }
 }
 
 void rn_free_usermethods(rn_State *L) {
     struct UserMethods *table = L->user_methods;
     if (!table) return;
-    for (size_t i = 0; i < USER_BUCKETS; ++i)
-        while (table->buckets[i]) drop_method(L, &table->buckets[i]);
+    release_methods(L, table, NULL);
     rn_resize(L, table, sizeof *table, 0);
     L->user_methods = NULL;
 }
 
 bool rn_setusermethod(rn_State *L, const rn_UserType *type, const char *name, rn_CFunction fn) {
+    const rn_UserMethod method = {name, fn};
+    return rn_setusermethods(L, type, &method, 1);
+}
+
+bool rn_setusermethods(rn_State *L, const rn_UserType *type,
+                       const rn_UserMethod *methods, size_t count) {
     if (!rn_api_ready(L)) return false;
-    if (!type || !name || !*name) return rn_fail(L, RN_API, "expected userdata type and method name");
-    size_t len = strlen(name);
-    if (len > UINT32_MAX || len > SIZE_MAX - sizeof(UserMethod))
-        return rn_fail(L, RN_MEMORY, "userdata method name too long");
-    uint64_t hash = rn_string_hash(name, len);
-    size_t bucket = hash % USER_BUCKETS;
+    if (!type || (count && !methods) || count > SIZE_MAX / sizeof *methods)
+        return rn_fail(L, RN_API, "invalid userdata method table");
+    if (!count) return true;
+
+    /* Copy just the bucket heads. No callbacks, safe points, or edits to
+     * shared records until all new names fit in the state's memory quota. */
     struct UserMethods *table = L->user_methods;
-    if (table) {
-        for (UserMethod **slot = &table->buckets[bucket]; *slot; slot = &(*slot)->next) {
-            UserMethod *m = *slot;
-            if (m->type != type || m->hash != hash || m->len != len ||
-                memcmp(m->name, name, len)) continue;
-            if (fn) m->fn = fn;
-            else {
-                drop_method(L, slot);
-                if (!table->count) rn_free_usermethods(L);
-            }
-            return true;
+    struct UserMethods batch = {0};
+    if (table) batch = *table;
+    size_t before = batch.count;
+    bool edits = false;
+    unsigned removals = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const char *name = methods[i].name;
+        if (!name || !*name) {
+            rn_fail(L, RN_API, "expected userdata method name");
+            goto rollback;
         }
+        size_t len = strlen(name);
+        if (len > UINT32_MAX || len > SIZE_MAX - sizeof(UserMethod)) {
+            rn_fail(L, RN_MEMORY, "userdata method name too long");
+            goto rollback;
+        }
+        uint64_t hash = rn_string_hash(name, len);
+        size_t bucket = hash % USER_BUCKETS;
+        if (registered_method(&batch, type, name, len, hash)) {
+            edits = true;
+            if (!methods[i].fn) removals |= 1u << bucket;
+            continue;
+        }
+        if (!methods[i].fn) continue;
+        UserMethod *m = rn_resize(L, NULL, 0, sizeof *m + len);
+        if (!m) goto rollback;
+        *m = (UserMethod){batch.buckets[bucket], type, methods[i].fn, hash, len};
+        memcpy(m->name, name, len);
+        batch.buckets[bucket] = m;
+        ++batch.count;
     }
-    if (!fn) return true;
+    if (!batch.count) return true;
     if (!table) {
         table = rn_resize(L, NULL, 0, sizeof *table);
-        if (!table) return false;
-        *table = (struct UserMethods){0};
+        if (!table) goto rollback;
         L->user_methods = table;
     }
-    UserMethod *m = rn_resize(L, NULL, 0, sizeof *m + len);
-    if (!m) {
-        if (!table->count) rn_free_usermethods(L);
-        return false;
+
+    /* Existing entries and repeated names require a second pass. Delay
+     * unlinking until every replacement has been applied in input order. */
+    bool allocated = batch.count > before;
+    batch.hot = NULL;
+    if (edits) {
+        for (size_t i = 0; i < count; ++i) {
+            const char *name = methods[i].name;
+            size_t len = strlen(name);
+            UserMethod *m = registered_method(&batch, type, name, len, rn_string_hash(name, len));
+            if (m) m->fn = methods[i].fn;
+        }
+        for (size_t i = 0; removals; ++i, removals >>= 1) {
+            if (!(removals & 1u)) continue;
+            UserMethod **slot = &batch.buckets[i];
+            while (*slot) {
+                if ((*slot)->fn) slot = &(*slot)->next;
+                else drop_method(L, &batch, slot);
+            }
+        }
     }
-    *m = (UserMethod){table->buckets[bucket], type, fn, hash, len};
-    memcpy(m->name, name, len);
-    table->buckets[bucket] = m;
-    ++table->count;
-    rn_safepoint(L);
+    *table = batch;
+    if (!batch.count) rn_free_usermethods(L);
+    else if (allocated) rn_safepoint(L);
     return true;
+
+rollback:
+    release_methods(L, &batch, table);
+    return false;
 }
 
 rn_CFunction rn_usermethod(rn_State *L, Value receiver, const String *name) {
     const Userdata *u = (const Userdata *)receiver.as.obj;
-    const UserMethod *m = L->user_methods->buckets[name->hash % USER_BUCKETS];
-    unsigned probes = 0;
-    for (; m; m = m->next) {
-        if (++probes == 8) {
-            if (!rn_charge(L, 8)) return NULL;
-            probes = 0;
-        }
+    struct UserMethods *table = L->user_methods;
+    const UserMethod *hot = table->hot;
+    /* Remember only deep matches with bounded names. Charge the exact
+     * original probe cost, even if this send skips the bucket walk. */
+    if (hot && hot->type == u->type && hot->hash == name->hash &&
+        hot->len == name->len && !memcmp(hot->name, name->data, name->len))
+        return rn_charge(L, table->hot_cost) ? hot->fn : NULL;
+
+    size_t probes = 0;
+    for (const UserMethod *m = table->buckets[name->hash % USER_BUCKETS]; m; m = m->next) {
+        if (++probes % 8 == 0 && !rn_charge(L, 8)) return NULL;
         if (m->type != u->type || name->hash != m->hash || m->len != name->len) continue;
         if (name->len >= 64 && !rn_charge(L, name->len / 64)) return NULL;
-        if (!memcmp(m->name, name->data, name->len)) return m->fn;
+        if (!memcmp(m->name, name->data, name->len)) {
+            if (probes >= 8 && name->len < 64) {
+                table->hot = m;
+                table->hot_cost = probes - probes % 8;
+            }
+            return m->fn;
+        }
     }
     return NULL;
 }

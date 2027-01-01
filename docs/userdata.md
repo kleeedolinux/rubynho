@@ -80,6 +80,41 @@ callback. `send`, `public_send` and `respond_to?` use the current
 registrations. Saved bytecode contains no callbacks or host pointers.
 Register methods on the destination state before running a saved scene.
 
+### Binding a group of methods
+
+`rn_setusermethods` installs a counted array of `rn_UserMethod` entries in
+one operation. For example, a host can publish a new method, keep an alias
+for older scripts and remove an obsolete name at the same time.
+
+```c
+static const rn_UserMethod methods[] = {
+    {"length_squared", length_squared},
+    {"norm2", length_squared},
+    {"legacy_length", NULL}
+};
+bool ok = rn_setusermethods(L, &point_type, methods,
+                            sizeof methods / sizeof methods[0]);
+```
+
+The array and its nonempty, NUL-terminated names only need to stay valid
+during the call. No sentinel is needed. Passing `NULL` with count zero is
+a no-op for a valid type. Entries are applied in order, so the last entry
+for a repeated name wins. A null callback removes that name if it exists.
+The operation leaves the stack height unchanged.
+
+The state allocates all new names before changing existing registrations.
+Allow space for those names and the current table together, even if a
+later entry removes a name. Pure replacements and removals need no new
+storage. If a name is invalid or an allocation fails, the operation returns
+`false`, releases staged records and keeps the old bindings. Check
+`rn_status(L)` for `RN_API` or `RN_MEMORY`.
+
+Types often share a method name such as `update`. Each state remembers
+one successful lookup that examined at least eight entries for a name
+shorter than 64 bytes. A hit checks descriptor identity and the exact
+name and charges the same work units as the original lookup. Updating
+bindings invalidates this cache. It retains no guest objects.
+
 ## Ownership and checks
 
 - `rn_newuserdata(L, size, &type)` pushes a value and returns its address.
