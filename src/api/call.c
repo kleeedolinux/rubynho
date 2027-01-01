@@ -90,11 +90,22 @@ static bool invoke(rn_State *L, Value fn, int nargs, const Value *args, Value *o
     }
 }
 
-static rn_Status call(rn_State *L, const char *method, bool send, int nargs, bool keywords) {
+typedef enum { CALL_VALUE, CALL_NAME, CALL_SYMBOL } CallKind;
+
+static rn_Status call(rn_State *L, CallKind kind, const char *method, int index,
+                      int nargs, bool keywords) {
     if (!L) return RN_API;
     if (!rn_begin_call(L)) return L->status;
-    if (nargs < (keywords ? 1 : 0) || nargs >= rn_gettop(L) || (send && (!method || !*method))) {
+    const Value *key = kind == CALL_SYMBOL ? rn_api_at(L, index) : NULL;
+    if (nargs < (keywords ? 1 : 0) || nargs >= rn_gettop(L) ||
+        (kind == CALL_NAME && (!method || !*method))) {
         rn_fail(L, RN_API, "invalid call arguments");
+    } else if (kind == CALL_SYMBOL && (!key || key >= L->stack + (L->top - (size_t)nargs - 1))) {
+        rn_fail(L, RN_API, "expected method index below receiver");
+    } else if (key && key->type != RN_SYMBOL) {
+        rn_fail(L, RN_TYPE, "expected Symbol at method index %d", index);
+    } else if (key && !key->as.str->len) {
+        rn_fail(L, RN_API, "empty method name");
     } else {
         size_t pos = L->top - (size_t)nargs - 1;
         Value target = L->stack[pos], result = rn_nil();
@@ -109,7 +120,10 @@ static rn_Status call(rn_State *L, const char *method, bool send, int nargs, boo
             else if (last->as.hash->len) L->keyword_slot = last;
             else --nargs;
         }
-        if (ok && send) {
+        if (ok && key) {
+            /* The Symbol remains a root even if the callee clears its frame. */
+            ok = rn_send(L, target, key->as.str, nargs, args, rn_nil(), &result);
+        } else if (ok && kind == CALL_NAME) {
             /* Method names allocated here need a root during nested Ruby calls. */
             String *name = rn_string(L, method, strlen(method));
             ok = name && rn_push(L, rn_obj(RN_STRING, name))
@@ -127,19 +141,27 @@ static rn_Status call(rn_State *L, const char *method, bool send, int nargs, boo
 }
 
 rn_Status rn_pcall(rn_State *L, int nargs) {
-    return call(L, NULL, false, nargs, false);
+    return call(L, CALL_VALUE, NULL, 0, nargs, false);
 }
 
 rn_Status rn_callmethod(rn_State *L, const char *name, int nargs) {
-    return call(L, name, true, nargs, false);
+    return call(L, CALL_NAME, name, 0, nargs, false);
+}
+
+rn_Status rn_callmethodat(rn_State *L, int index, int nargs) {
+    return call(L, CALL_SYMBOL, NULL, index, nargs, false);
 }
 
 rn_Status rn_pcallkw(rn_State *L, int nargs) {
-    return call(L, NULL, false, nargs, true);
+    return call(L, CALL_VALUE, NULL, 0, nargs, true);
 }
 
 rn_Status rn_callmethodkw(rn_State *L, const char *name, int nargs) {
-    return call(L, name, true, nargs, true);
+    return call(L, CALL_NAME, name, 0, nargs, true);
+}
+
+rn_Status rn_callmethodatkw(rn_State *L, int index, int nargs) {
+    return call(L, CALL_SYMBOL, NULL, index, nargs, true);
 }
 
 bool rn_haskeywords(const rn_State *L) {

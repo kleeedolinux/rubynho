@@ -46,15 +46,48 @@ second element. The call replaces both slots with one integer.
 | `rn_loadstring`, `rn_loadbuffer` | Push a compiled callable. Use `rn_pushvalue` to retain a copy for repeated calls. |
 | `rn_pcall(L, n)` | Replaces a script, Proc or C function followed by `n` arguments with one result. Use zero arguments for a loaded script. |
 | `rn_callmethod(L, name, n)` | Replaces a receiver followed by `n` arguments with one result. |
+| `rn_pushsymbol(L, name)` | Copies a non-null, NUL-terminated name into a Ruby Symbol and pushes it. |
+| `rn_callmethodat(L, i, n)` | Uses the Symbol at index `i` as the method name. Replaces the receiver and `n` arguments with one result. |
 | `rn_eval`, `rn_evalbuffer` | Push the result of the script, including nil. |
 
 The buffer variants take a byte count and source name for diagnostics. The
 input need only remain valid during compilation. Embedded NUL bytes in source
 are errors. Use `rn_pushlstring(L, bytes, len)` to pass binary **data**.
 
+## Calling a method every frame
+
+Push the name once with `rn_pushsymbol`, or use a Symbol returned by Ruby.
+Keep it below the receiver and its arguments. `rn_callmethodat` reuses the
+same name without allocating a temporary string. Ruby can still redefine the
+method between calls. The method itself may allocate memory.
+
+```c
+/* Keep :tick and the scene on the stack for the whole loop. */
+bool run_frames(rn_State *L) {
+    int base = rn_gettop(L);
+    bool ok = rn_pushsymbol(L, "tick") &&
+              rn_eval(L, "class Scene; def tick(n) = n + 1; end; Scene.new") == RN_OK;
+    for (int frame = 0; ok && frame < 120; ++frame) {
+        ok = rn_pushvalue(L, base + 2) && rn_pushinteger(L, frame) &&
+             rn_callmethodat(L, base + 1, 1) == RN_OK &&
+             rn_pop(L, 1); /* Discard this frame's result. */
+    }
+    rn_settop(L, base);
+    return ok;
+}
+```
+
+Indices refer to the stack immediately before the call. In this example,
+`-4` also selects `:tick`. A missing index, an index overlapping the receiver
+or arguments, or an empty Symbol gives `RN_API`. A different name type gives
+`RN_TYPE`. These checks preserve the stack. After a valid call starts, the
+Symbol stays on the stack even when Ruby raises. Use `rn_ref` to retain it
+across stack resets.
+
 ## Passing Ruby keywords
 
-Use `rn_pcallkw` for a callable or `rn_callmethodkw` for a method. Include
+Use `rn_pcallkw` for a callable, `rn_callmethodkw` for a C method name or
+`rn_callmethodatkw` for a Symbol on the stack. Include
 the final hash in the argument count. These calls unpack it like Ruby's
 `**options`, so an empty hash contributes no arguments. A missing slot is
 an API error. Passing another type in the final argument slot consumes

@@ -91,11 +91,16 @@ rn_Status rn_pcall(rn_State *L, int nargs);
 rn_Status rn_eval(rn_State *L, const char *source);
 rn_Status rn_evalbuffer(rn_State *L, const char *source, size_t len, const char *name);
 rn_Status rn_callmethod(rn_State *L, const char *name, int nargs);
+/* Reuse a nonempty Symbol below the receiver. Resolve index before the call.
+ * An invalid name or index leaves all slots in place. The Symbol stays rooted
+ * on the stack, including when the method raises. */
+rn_Status rn_callmethodat(rn_State *L, int index, int nargs);
 /* The keyword variants count a final Hash in nargs and pass it as **hash.
  * An empty hash contributes no arguments. Other calls keep hashes positional.
  * rn_haskeywords reports how the current C callback was entered. */
 rn_Status rn_pcallkw(rn_State *L, int nargs);
 rn_Status rn_callmethodkw(rn_State *L, const char *name, int nargs);
+rn_Status rn_callmethodatkw(rn_State *L, int index, int nargs);
 bool rn_haskeywords(const rn_State *L);
 
 /* Indices start at 1. The topmost slot is -1. rn_settop(L, 0) clears the
@@ -110,6 +115,8 @@ bool rn_pushinteger(rn_State *L, int64_t value);
 bool rn_pushnumber(rn_State *L, double value);
 bool rn_pushstring(rn_State *L, const char *value);
 bool rn_pushlstring(rn_State *L, const char *value, size_t len);
+/* Copies a non-null, NUL-terminated name into a Ruby Symbol. */
+bool rn_pushsymbol(rn_State *L, const char *name);
 bool rn_pushcfunction(rn_State *L, rn_CFunction fn);
 rn_Type rn_type(const rn_State *L, int index);
 const char *rn_typename(rn_Type type);

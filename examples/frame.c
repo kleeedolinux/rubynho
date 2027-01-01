@@ -79,15 +79,16 @@ int main(void)
     if (!L) return 1;
 
     unsigned released = 0;
-    /* Keep the display in slot 1 and the Ruby scene in slot 2. */
+    /* Keep the display in slot 1, the scene in slot 2 and :frame in slot 3. */
     Display *display = rn_newuserdata(L, sizeof *display, &display_type);
     if (display) *display = (Display){.released = &released};
     bool ok = display && rn_register(L, "present", present) &&
-              rn_loadbytecode(L, image.data, image.used) == RN_OK && rn_pcall(L, 0) == RN_OK;
+              rn_loadbytecode(L, image.data, image.used) == RN_OK &&
+              rn_pcall(L, 0) == RN_OK && rn_pushsymbol(L, "frame");
     for (int i = 1; ok && i <= 120; ++i) {
         ok = rn_pushvalue(L, 2) && rn_pushvalue(L, 1) &&
-             rn_callmethod(L, "frame", 1) == RN_OK && rn_pop(L, 1) &&
-             rn_gettop(L) == 2 && display->x == i * 128 && display->y == i * 256;
+             rn_callmethodat(L, 3, 1) == RN_OK && rn_pop(L, 1) &&
+             rn_gettop(L) == 3 && display->x == i * 128 && display->y == i * 256;
         if (ok) (void)rn_gcstep(L, 128);
     }
     if (ok) printf("frame 120, x=%" PRId64 ", y=%" PRId64 "\n", display->x, display->y);

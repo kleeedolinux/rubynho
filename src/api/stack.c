@@ -83,6 +83,15 @@ bool rn_pushlstring(rn_State *L, const char *value, size_t len) {
     return str && rn_api_push(L, rn_obj(RN_STRING, str));
 }
 
+bool rn_pushsymbol(rn_State *L, const char *name) {
+    if (!rn_api_ready(L)) return false;
+    if (!name) return rn_fail(L, RN_API, "null symbol name");
+    if (L->top >= RN_STACK_MAX)
+        return rn_fail(L, RN_LIMIT, "stack limit exceeded");
+    Value key = rn_symbol(L, name, strlen(name));
+    return key.type == RN_SYMBOL && rn_api_push(L, key);
+}
+
 bool rn_pushcfunction(rn_State *L, rn_CFunction fn) {
     if (!rn_api_ready(L)) return false;
     if (!fn) return rn_fail(L, RN_API, "null C function");
