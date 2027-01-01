@@ -1,6 +1,6 @@
 #include "private.h"
 
-static bool space(int c) {
+static bool skip_space(int c) {
     return c == ' ' || (c >= '\t' && c <= '\r');
 }
 
@@ -9,7 +9,7 @@ static bool newline_at(const Lexer *l, size_t offset) {
     return c == '\n' || (c == '\r' && lx_peek(l, offset + 1) == '\n');
 }
 
-static bool prefix(const Lexer *l, const char *word) {
+static bool skip_prefix(const Lexer *l, const char *word) {
     for (size_t i = 0; word[i]; ++i) {
         if (lx_peek(l, i) != word[i]) return false;
     }
@@ -22,7 +22,7 @@ static void skip_line(Lexer *l) {
 
 static bool skip_document(Lexer *l) {
     while (l->pos < l->len) {
-        bool end = prefix(l, "=end") && (space(lx_peek(l, 4)) || lx_peek(l, 4) < 0);
+        bool end = skip_prefix(l, "=end") && (skip_space(lx_peek(l, 4)) || lx_peek(l, 4) < 0);
         skip_line(l);
         lx_match(l, '\r');
         lx_match(l, '\n');
@@ -39,7 +39,7 @@ bool lx_skip(Lexer *l, const char **error) {
     }
     for (;;) {
         int c = lx_peek(l, 0);
-        if (space(c) && !newline_at(l, 0)) {
+        if (skip_space(c) && !newline_at(l, 0)) {
             lx_take(l);
         } else if (c == '#') {
             skip_line(l);
@@ -47,12 +47,12 @@ bool lx_skip(Lexer *l, const char **error) {
             lx_take(l);
             lx_match(l, '\r');
             lx_take(l);
-        } else if (l->column == 1 && c == '=' && prefix(l, "=begin") && space(lx_peek(l, 6))) {
+        } else if (l->column == 1 && c == '=' && skip_prefix(l, "=begin") && skip_space(lx_peek(l, 6))) {
             if (!skip_document(l)) {
                 *error = "embedded document meets end of file";
                 break;
             }
-        } else if (l->column == 1 && c == '_' && prefix(l, "__END__") &&
+        } else if (l->column == 1 && c == '_' && skip_prefix(l, "__END__") &&
                    (lx_peek(l, 7) < 0 || newline_at(l, 7))) {
             while (l->pos < l->len) lx_take(l);
         } else {

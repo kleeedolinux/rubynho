@@ -6,13 +6,13 @@ typedef struct {
     const char *error;
 } Output;
 
-static bool fail(Output *out, const char *error) {
+static bool escape_fail(Output *out, const char *error) {
     out->error = error;
     return false;
 }
 
 static bool put(Output *out, unsigned byte) {
-    if (out->used == out->cap) return fail(out, "string decode buffer too small");
+    if (out->used == out->cap) return escape_fail(out, "string decode buffer too small");
     out->dst[out->used++] = (unsigned char)byte;
     return true;
 }
@@ -27,7 +27,7 @@ static int hex(int c) {
 /* Encode a Unicode scalar without overlong sequences or surrogate halves. */
 static bool scalar(Output *out, uint32_t cp) {
     if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
-        return fail(out, "invalid Unicode codepoint");
+        return escape_fail(out, "invalid Unicode codepoint");
     if (cp < 0x80) return put(out, cp);
     if (cp >= 0x10000) {
         if (!put(out, 0xf0 | (cp >> 18)) ||
@@ -53,11 +53,11 @@ static bool unicode(Lexer *in, Output *out) {
             lx_take(in);
             ++n;
         }
-        if (!n || (!braced && n != 4)) return fail(out, "invalid Unicode escape");
+        if (!n || (!braced && n != 4)) return escape_fail(out, "invalid Unicode escape");
         if (!scalar(out, cp)) return false;
         if (!braced || lx_match(in, '}')) return true;
         if (!lx_match(in, ' ') && !lx_match(in, '\t'))
-            return fail(out, "invalid Unicode escape");
+            return escape_fail(out, "invalid Unicode escape");
     }
 }
 
@@ -67,17 +67,17 @@ static bool escaped_byte(Lexer *in, Output *out, int c) {
     while (c == 'M' || c == 'C' || c == 'c') {
         bool *flag = c == 'M' ? &meta : &control;
         if (*flag || (c != 'c' && !lx_match(in, '-')))
-            return fail(out, "invalid control or meta escape");
+            return escape_fail(out, "invalid control or meta escape");
         *flag = true;
         c = lx_take(in);
-        if (c < 0 || c >= 0x80) return fail(out, "invalid control or meta byte");
+        if (c < 0 || c >= 0x80) return escape_fail(out, "invalid control or meta byte");
         if (c != '\\') {
             if (c == '?' && flag == &control) c = 0x7f;
             else if (control) c &= 31;
             return put(out, (unsigned)(meta ? c | 128 : c));
         }
         c = lx_take(in);
-        if (c < 0 || c >= 0x80 || c == 'u') return fail(out, "invalid byte escape");
+        if (c < 0 || c >= 0x80 || c == 'u') return escape_fail(out, "invalid byte escape");
     }
     switch (c) {
     case 'a': c = '\a'; break;
@@ -91,7 +91,7 @@ static bool escaped_byte(Lexer *in, Output *out, int c) {
     case 'v': c = '\v'; break;
     case 'x':
         c = hex(lx_take(in));
-        if (c < 0) return fail(out, "invalid hex escape");
+        if (c < 0) return escape_fail(out, "invalid hex escape");
         if (hex(lx_peek(in, 0)) >= 0) c = c * 16 + hex(lx_take(in));
         break;
     default:
@@ -173,7 +173,7 @@ static bool decode(Token literal, Lexer *in, Output *out) {
         int c = take_normalized(in);
         if (c == '\\' && !literal.raw) {
             c = take_normalized(in);
-            if (c < 0) return fail(out, "incomplete escape");
+            if (c < 0) return escape_fail(out, "incomplete escape");
             bool space = c == ' ' || (c >= '\t' && c <= '\r');
             if (single) {
                 if (c != '\\' && c != open && c != close && !(words && space)

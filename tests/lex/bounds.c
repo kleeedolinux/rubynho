@@ -61,6 +61,7 @@ int main(void)
     static const char sample[] =
         "\xef\xbb\xbf" "v = \"x\\\"#{f(\"#{2}\")}\\u{1F601}\"\r\n"
         "%q{a\\}b}; %W[a b\\ c #{x}]; :sym # tail\n=begin\ntext\n=end\n\\\r\n\0"
+        "s = <<~TEXT\r\n  #{x} #@y\n  text\nTEXT\r\n"
         "0x1_a **= 2.5e-8; @x&.f(\xf0\x9f\x90\x88)";
     for (size_t n = 0; n < sizeof sample; ++n) check(sample, n);
 

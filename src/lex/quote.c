@@ -13,7 +13,7 @@ static TokenKind regex_flags(Lexer *l, const char **error) {
     return TK_ERROR;
 }
 
-static TokenKind quoted(Lexer *l, const char **error, unsigned depth,
+static TokenKind quote_quoted(Lexer *l, const char **error, unsigned depth,
                         TokenKind kind, bool interpolate) {
     int open = lx_take(l);
     int close = open;
@@ -49,11 +49,11 @@ static TokenKind quoted(Lexer *l, const char **error, unsigned depth,
 }
 
 TokenKind lx_quote(Lexer *l, const char **error, unsigned depth) {
-    return quoted(l, error, depth, TK_STRING, lx_peek(l, 0) == '"');
+    return quote_quoted(l, error, depth, TK_STRING, lx_peek(l, 0) == '"');
 }
 
 TokenKind lx_regex(Lexer *l, const char **error, unsigned depth) {
-    return quoted(l, error, depth, TK_REGEX, true);
+    return quote_quoted(l, error, depth, TK_REGEX, true);
 }
 
 TokenKind lx_percent(Lexer *l, const char **error, unsigned depth) {
@@ -73,5 +73,5 @@ TokenKind lx_percent(Lexer *l, const char **error, unsigned depth) {
         *error = "invalid percent literal delimiter";
         return TK_ERROR;
     }
-    return quoted(l, error, depth, kind, interpolate);
+    return quote_quoted(l, error, depth, kind, interpolate);
 }

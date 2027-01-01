@@ -49,6 +49,25 @@ static void words(void)
     assert(!lex_word(lit, &cursor, &word));
 }
 
+static void heredocs(void)
+{
+    decoded("<<END\nx\nEND", TK_STRING, "x\n", 2);
+    decoded("<<-'DOC'\n  hi\\n#{x}\n  DOC", TK_STRING, "  hi\\n#{x}\n", 11);
+    decoded("<<~DOC\r\n    hi\r\n      bye\r\n  DOC", TK_STRING, "hi\n  bye\n", 9);
+    decoded("<<~DOC\n\tA\n\t\tB\n  DOC", TK_STRING, "A\n\tB\n", 5);
+    literal("<<DOC\nmissing\n", TK_ERROR);
+
+    Token t = literal("<<~STR\n  hi #{1} there\n  x\nSTR", TK_STRING), part;
+    size_t cursor = 0;
+    assert(lex_segment(t, &cursor, &part));
+    check_bytes(t, part, "hi ", 3);
+    assert(lex_segment(t, &cursor, &part) && part.kind == TK_IDENT);
+    assert(part.len == 1 && part.start[0] == '1');
+    assert(lex_segment(t, &cursor, &part));
+    check_bytes(t, part, " there\nx\n", 9);
+    assert(!lex_segment(t, &cursor, &part));
+}
+
 static void interpolation(void)
 {
     Token lit = literal("\"a#{f({1 => \"}\"})}#{2}#@x#$value#@@y b\"", TK_STRING), part;
@@ -82,6 +101,7 @@ int main(void)
     literal("\"#{1", TK_ERROR);
     literal("%q(unclosed", TK_ERROR);
     interpolation();
+    heredocs();
 
     Token lit = literal("\"ab\"", TK_STRING), part;
     size_t cursor = 0, n = 0;

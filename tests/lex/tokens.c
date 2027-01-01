@@ -67,6 +67,16 @@ int main(void) {
           TK_IDENT, TK_CMP, TK_IDENT, TK_SEMI, TK_IDENT, TK_EQ3, TK_IDENT, TK_SEMI,
           TK_IDENT, TK_SLASH, TK_IDENT, TK_PERCENT, TK_INT);
     CHECK("\xef\xbb\xbf" "nil\n__END__\nnot code", TK_NIL, TK_NL);
+    CHECK("{if:1, name: :x, y:nil}", TK_LBRACE, TK_IDENT, TK_COLON, TK_INT,
+          TK_COMMA, TK_IDENT, TK_COLON, TK_SYMBOL, TK_COMMA, TK_IDENT,
+          TK_COLON, TK_NIL, TK_RBRACE);
+    CHECK("x = <<~TXT\n  value\nTXT\nputs x", TK_IDENT, TK_ASSIGN, TK_STRING,
+          TK_NL, TK_IDENT, TK_IDENT);
+    CHECK("n << 2; n <<= 2; n<<k", TK_IDENT, TK_SHL, TK_INT, TK_SEMI,
+          TK_IDENT, TK_OP_ASSIGN, TK_INT, TK_SEMI, TK_IDENT, TK_SHL, TK_IDENT);
+    CHECK("ready ? ?a : ?b", TK_IDENT, TK_QUESTION, TK_STRING, TK_COLON, TK_STRING);
+    CHECK("re = /a\\/b/i; arr.map(&:+)", TK_IDENT, TK_ASSIGN, TK_REGEX,
+          TK_SEMI, TK_IDENT, TK_DOT, TK_IDENT, TK_LPAREN, TK_AMP, TK_SYMBOL, TK_RPAREN);
     locations();
     malformed();
     return 0;
