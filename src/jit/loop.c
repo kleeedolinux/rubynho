@@ -144,7 +144,7 @@ static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other)
             stack[sp-1] = temp++;
             break;
         }
-        case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD:
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD:
         case OP_AND: case OP_OR: case OP_XOR:
             if (sp < 2 || temp == J_SLOTS) return false;
             if (ins.op == OP_MOD) {

@@ -1,5 +1,6 @@
 #include "trace.h"
 #include "internal.h"
+#include "numeric/small.h"
 #include <string.h>
 
 #if !defined(RN_JIT_C11) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 5))
@@ -168,6 +169,9 @@ static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots
             case OP_ADD: if (add_overflow(a, b, &slots[op.dst])) return done; break;
             case OP_SUB: if (sub_overflow(a, b, &slots[op.dst])) return done; break;
             case OP_MUL: if (mul_overflow(a, b, &slots[op.dst])) return done; break;
+            case OP_DIV:
+                if (!num_divmod_small(OP_DIV, a, b, &slots[op.dst])) return done;
+                break;
             case J_LOAD: case J_STORE: {
                 if (!array) return done;
                 int64_t index = a < 0 ? a + (int64_t)array->len : a;

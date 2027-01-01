@@ -40,7 +40,7 @@ bool j_valid(const JTrace *t)
             stored = true;
             break;
         case J_LOAD:
-        case OP_ADD: case OP_SUB: case OP_MUL: case OP_SET_LOCAL:
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_SET_LOCAL:
         case OP_AND: case OP_OR: case OP_XOR: case OP_MOD:
             if (op->op == J_LOAD) {
                 if (!t->array || op->rhs != op->lhs) return false;

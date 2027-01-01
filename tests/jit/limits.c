@@ -17,7 +17,7 @@ typedef struct {
 
 typedef enum { INTERPRETER, PORTABLE, NATIVE } Mode;
 
-static Run run(const char *source, int64_t expected, uint64_t limit, Mode mode)
+static rn_State *state(uint64_t limit, Mode mode)
 {
     rn_Config config = rn_default_config();
     config.jit = mode != INTERPRETER;
@@ -25,6 +25,12 @@ static Run run(const char *source, int64_t expected, uint64_t limit, Mode mode)
     config.instruction_limit = limit;
     rn_State *L = rn_newstate(&config);
     CHECK(L);
+    return L;
+}
+
+static Run run(const char *source, int64_t expected, uint64_t limit, Mode mode)
+{
+    rn_State *L = state(limit, mode);
     rn_Status status = rn_loadstring(L, source);
     uint64_t setup = rn_stats(L).instructions;
     if (status == RN_OK) status = rn_pcall(L, 0);
@@ -64,8 +70,59 @@ static void boundaries(const char *source, int64_t expected)
     }
 }
 
+/* The last loop body stores into a visible array before dividing by zero.
+ * A side exit must replay that store once, even on an uncaught exception. */
+static uint64_t divide_by_zero(Mode mode, uint64_t limit, rn_Status expected, int64_t *writes)
+{
+    rn_State *L = state(limit, mode);
+    CHECK(rn_newarray(L) && rn_pushinteger(L, 0) && rn_seti(L, 1, 0));
+    CHECK(rn_pushvalue(L, 1) && rn_setglobal(L, "a"));
+    CHECK(rn_loadstring(L, "a=$a; i=0; d=128; while i<200; "
+                           "a[0]+=1; i+=1; d-=1; q=i/d; end") == RN_OK);
+    uint64_t setup = rn_stats(L).instructions;
+    rn_Status status = rn_pcall(L, 0);
+    rn_Stats stats = rn_stats(L);
+    CHECK((stats.jit_entries != 0) == (mode != INTERPRETER));
+    CHECK(status == expected);
+    rn_clearerror(L);
+    CHECK(rn_geti(L, 1, 0) && rn_isinteger(L, -1));
+    *writes = rn_tointeger(L, -1);
+    rn_close(L);
+    return stats.instructions - setup;
+}
+
+static void division(void)
+{
+    /* Both signs, exact multiples, floor rounding and asymmetric path costs. */
+    boundaries("i=-250; s=0; while i<300; q=i/7; if i>=211; "
+               "s-=q; else; s+=q; end; i+=1; end; s", -4719);
+    boundaries("i=-250; s=0; while i<300; s+=i / -7; i+=1; end; s", -2161);
+    boundaries("i=-250; d=-5; s=0; while i<300; s+=i/d; d=-d; i+=1; end; s", -165);
+    /* Form INT64_MIN at runtime so a one-step budget reaches execution. */
+    boundaries("i=0; d=-9223372036854775807-1; s=0; while i<128; "
+               "s+=i/d; i+=1; end; s", -127);
+    /* The last quotient is 2**63. The writes before the division must
+     * occur exactly once as the interpreter promotes the result. */
+    boundaries("a=[0]; i=0; x=-9223372036854775680; d=-1; while i<128; "
+               "a[0]+=1; i+=1; x-=1; q=x/d; end; "
+               "(q-9223372036854775807)*1000+a[0]+i", 1256);
+
+    int64_t writes;
+    uint64_t cost = divide_by_zero(INTERPRETER, 0, RN_ZERO_DIVISION, &writes);
+    CHECK(cost > 1000 && writes == 128);
+    for (uint64_t limit = cost - 24; limit <= cost + 1; ++limit) {
+        rn_Status status = limit < cost ? RN_LIMIT : RN_ZERO_DIVISION;
+        uint64_t spent = limit < cost ? limit : cost;
+        int64_t expected;
+        CHECK(divide_by_zero(INTERPRETER, limit, status, &expected) == spent);
+        for (Mode mode = PORTABLE; mode <= NATIVE; ++mode)
+            CHECK(divide_by_zero(mode, limit, status, &writes) == spent && writes == expected);
+    }
+}
+
 int main(void)
 {
+    division();
     boundaries("i = 0; s = 0; while i < 1024; s += i; i += 1; end; s", 523776);
     /* Overflow after 511 successful additions. A side exit must replay
      * the incomplete iteration without incrementing n twice. */

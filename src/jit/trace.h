@@ -26,8 +26,9 @@ typedef struct {
  * 16..31 temps. For each iteration, perform ops in order. OP_ADD,
  * OP_SUB, OP_MUL checked int64_t arithmetic into temp dst, OP_AND,
  * OP_OR, OP_XOR bitwise operations into temp dst, OP_SET_LOCAL
- * copies lhs into temp dst. Portable traces also support OP_MOD by a
- * positive constant. A false comparison exits unless it selects another path.
+ * copies lhs into temp dst. Portable traces support checked signed OP_DIV
+ * and OP_MOD by a positive constant. A false comparison exits unless it
+ * selects another path.
  * If any guard or overflow aborts, do not commit the current iteration.
  * Otherwise copy slot[output[i]] -> slot[i] for each output[i]!=0,
  * repeat until limit reached (0 means do nothing). Return committed count. */
