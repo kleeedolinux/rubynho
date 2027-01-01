@@ -69,6 +69,12 @@ instruction budget are ineligible. Native callbacks, built-ins and
 negative lookups never populate a site. Cached calls retain the usual
 arity, stack and call-depth checks.
 
+A cached accessor carries the field name. On each call the interpreter
+checks the current receiver's [layout and field name](shapes.md) before
+reading or overwriting an existing slot. Writers preserve the previous
+value for incremental GC. Creating a field and accessing long names
+still use the ordinary hash path.
+
 Method and ancestor edits invalidate both caches. Garbage collection clears
 them before reclaiming objects. No entry keeps an object alive. The VM never
 patches the bytecode, and dumping a function produces identical bytes before
@@ -93,12 +99,18 @@ an argument immediately. The VM checks the selected path, charges only
 its executed instructions and uses the original source lines for errors.
 If the selected arm requires a call or allocation, the method runs normally.
 
-An update such as `@x += dx` followed by `@y += @x` reads the new value
-of `@x`. The VM checks all operands and stages the changes before writing.
+For `@x += dx`, the interpreter can use the same verified slot for the
+read and the write. A subsequent `@y += @x` reads the new value of `@x`.
+The VM checks all operands and stages the changes before writing.
 On overflow, a type change, a missing field or a partial budget, it runs
 the original method from the beginning with no speculative writes.
 On a successful check, the interpreter polls for interruption at each
 bytecode and publishes each assignment at its original instruction.
+
+The [object send test](../tests/vm/object_send.c) compares a warm cache
+with ordinary dispatch at every instruction budget through a sequence of
+overlapping updates. It checks visible writes, error locations and costs
+as well as invalidation after collection and method redefinition.
 
 `inlined_calls` counts completed frame-free bytecode calls in both the
 interpreter and [portable loop compiler](jit.md). A generated accessor

@@ -3,7 +3,7 @@
 Each Ruby instance keeps its values in its own insertion-ordered hash. A
 shape describes the order of its instance variables. Instances that acquire
 `@x` and then `@y` share the same two transitions, even across classes.
-Instances that add the fields in reverse order follow a different path.
+Instances that add these fields in reverse order follow a different path.
 Updating an existing variable preserves the shape. Assigning `nil` still
 defines the variable.
 
@@ -15,10 +15,14 @@ actual symbol by identity or by comparing its length and bytes. A
 single-field layout has only one possible position.
 
 When the hint misses, the shape maps the field hash to candidate slots.
-Only a verified match updates the hint. A method can therefore alternate
-between instances with different field orders. Neither a stale hint nor
-a hash collision can redirect an assignment to another field. The VM borrows
-the resulting pointer within an allocation-free operation or loop batch.
+Each shape stores the low 32 bits of the new field's hash, a 16-bit
+occupancy mask and sixteen four-bit slot indices. The mask distinguishes
+slot zero from an empty bucket. Two layouts can share this map when their
+fingerprints collide. Only a verified name match updates the hint.
+A method can alternate between instances with different field orders.
+Neither a stale hint nor a hash collision can redirect an assignment to
+another field. The VM borrows the resulting pointer within an
+allocation-free operation or loop batch.
 It releases that binding before a callback, collection or return to
 ordinary dispatch. The shape table stores no Ruby object pointers.
 
@@ -30,7 +34,7 @@ ordinary dispatch. The shape table stores no Ruby object pointers.
   variables also use the regular hash implementation. The 16-field bound
   keeps direct updates below the first extra hash probe charge. Appending
   a new field always goes through the checked hash insertion path.
-- The first eligible insertion can allocate the table, about 4.3 KiB on a
+- The first eligible insertion can allocate the table, 2,312 bytes on a
   64-bit build. The table must fit in one sixty-fourth of the memory quota
   and one quarter of the remaining allowance. All bytes count toward the
   memory limit. Failure to allocate this optional table leaves the
@@ -43,11 +47,15 @@ ordinary dispatch. The shape table stores no Ruby object pointers.
 
 `rn_stats(L).shape_count` counts transitions created over the state's
 lifetime. `shape_hits` counts verified slot lookups. The counters include
-lookups from the VM, C runtime and Ruby reflection. Compiled loops
-can resolve a field once per batch and reuse the binding across iterations.
+lookups from the VM, C runtime and Ruby reflection. The interpreter can
+reuse one lookup for the read and write of an inlined `@x += dx`. Compiled
+loops can resolve a field once per batch and reuse it across iterations.
 
 [Shape tests](../tests/object/shapes.c) exercise shared layouts, reversed
 field order, values retained across GC, forced full-hash collisions,
-mutated names, out-of-range hints, capacity and memory pressure. Run
-them with `make test` or `make stress`. The [fields benchmark](../bench/fields.rb)
+mutated names, out-of-range hints, capacity and memory pressure.
+The [packed shape test](../tests/object/packed_shapes.c) fills all 16 buckets
+from the last one, forces colliding fingerprints and checks the transition
+back to ordinary hash access on field 17. Run them with `make test` or
+`make stress`. The [fields benchmark](../bench/fields.rb)
 updates an eight-field sprite and checks the sum of its coordinates.

@@ -61,7 +61,7 @@ static bool invoke_cached(rn_State *L, Frame *caller, const DispatchEntry *entry
 
 /* A warmed key predicts a dense slot. Verify its actual name on every
  * receiver. Small untracked instances can still use a bounded scan. */
-#if defined(__GNUC__) || defined(__clang__)
+#if !defined(__OPTIMIZE_SIZE__) && (defined(__GNUC__) || defined(__clang__))
 __attribute__((always_inline))
 #endif
 static inline Value *instance_slot(rn_State *L, Value self, Value key)
@@ -370,11 +370,20 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                                     !invoke_cached(L, f, &site->entry, pos, ins.b, &result))
                                     goto failed;
                             }
-                        } else if (method.type == RN_SYMBOL && !ins.b) {
-                            if (!rn_get_ivar(L, recv, method.as.str, &result)) goto failed;
-                        } else if (method.type == RN_STRING && ins.b == 1) {
-                            result = stack[pos + 1];
-                            if (!rn_set_ivar(L, recv, method.as.str, result)) goto failed;
+                        } else if ((method.type == RN_SYMBOL && !ins.b) ||
+                                   (method.type == RN_STRING && ins.b == 1)) {
+                            /* A generated reader or writer carries a field
+                             * name, never a pointer into an old receiver. */
+                            String *field = method.as.str;
+                            Value *slot = instance_slot(L, recv, rn_obj(RN_SYMBOL, field));
+                            if (ins.b) {
+                                result = stack[pos + 1];
+                                if (slot) {
+                                    rn_gc_preserve(L, *slot);
+                                    *slot = result;
+                                } else if (!rn_set_ivar(L, recv, field, result)) goto failed;
+                            } else if (slot) result = *slot;
+                            else if (!rn_get_ivar(L, recv, field, &result)) goto failed;
                         } else if (!rn_send(L, recv, key.as.str, ins.b, stack + pos + 1,
                                             rn_nil(), &result)) goto failed;
                     } else {

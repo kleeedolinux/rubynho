@@ -1,6 +1,7 @@
 #include "vm.h"
 #include "numeric/small.h"
 #include "object/cache.h"
+#include "object/shapes.h"
 
 enum { LEAF_NONE, LEAF_READ, LEAF_WRITE, LEAF_BINARY, LEAF_UPDATES };
 enum { MAX_UPDATES = 4 };
@@ -134,6 +135,29 @@ void rn_site_fill(rn_State *L, const Function *fn, size_t pc,
 
 typedef struct { Value *slot; Value value; } Pending;
 
+/* The call-site guard already checked the receiver and the plan has
+ * validated each fixed field name. A missing layout still falls back. */
+static inline Value *leaf_field(rn_State *L, const Value *receiver, String *name)
+{
+#if defined(__OPTIMIZE_SIZE__)
+    /* Share the full probe with the runtime in size-optimized builds. */
+    return rn_shape_slot(L, *receiver, name);
+#else
+    Instance *obj = receiver->as.instance;
+    if (!obj->shape || !obj->ivars) return NULL;
+    return rn_shape_cached(L, obj, name);
+#endif
+}
+
+static inline const Value *latest(Value *slot, const Pending *writes, size_t n)
+{
+    while (n) {
+        --n;
+        if (slot == writes[n].slot) return &writes[n].value;
+    }
+    return slot;
+}
+
 /* No allocation or callback may occur between finding a field and
  * publishing it. Later reads observe the most recent staged assignment. */
 static const Value *leaf_load(rn_State *L, const Function *fn, const Insn *op,
@@ -144,13 +168,8 @@ static const Value *leaf_load(rn_State *L, const Function *fn, const Insn *op,
     case OP_CONST: return &fn->constants[op->a];
     case OP_GET_LOCAL: return receiver + 1 + op->a;
     case OP_GET_IVAR: {
-        Value *slot = rn_shape_slot(L, *receiver, fn->constants[op->a].as.str);
-        if (!slot) return NULL;
-        while (n) {
-            --n;
-            if (slot == writes[n].slot) return &writes[n].value;
-        }
-        return slot;
+        Value *slot = leaf_field(L, receiver, fn->constants[op->a].as.str);
+        return latest(slot, writes, n);
     }
     case OP_TRUE: case OP_FALSE: case OP_NIL: {
         static const Value literals[] = {
@@ -237,20 +256,28 @@ bool rn_vm_leaf(rn_State *L, const CallSite *site, const Value *receiver, Value 
         if (!value) return false;
         result = *value;
         if (site->plan == LEAF_WRITE) {
-            Value *slot = rn_shape_slot(L, *receiver, fn->constants[ops[1].a].as.str);
+            Value *slot = leaf_field(L, receiver, fn->constants[ops[1].a].as.str);
             if (!slot) return false;
             writes[0] = (Pending){slot, result};
         }
     } else {
         for (size_t i = 0; i < count; i += 5) {
             const Insn *p = ops + i;
-            const Value *x = leaf_load(L, fn, p, receiver, writes, i / 5);
+            /* For @x += step the read and write use the same symbol.
+             * Keep its verified slot even if an earlier staged write is
+             * the source of the current value. */
+            Value *slot = NULL;
+            const Value *x;
+            if (site->plan == LEAF_UPDATES && p->op == OP_GET_IVAR && p->a == p[3].a) {
+                slot = leaf_field(L, receiver, fn->constants[p->a].as.str);
+                x = latest(slot, writes, i / 5);
+            } else x = leaf_load(L, fn, p, receiver, writes, i / 5);
             if (!x || x->type != RN_INTEGER) return false;
             const Value *y = leaf_load(L, fn, p + 1, receiver, writes, i / 5);
             if (!y || y->type != RN_INTEGER ||
                 !num_small((Op)p[2].op, x->as.i, y->as.i, &result)) return false;
             if (site->plan == LEAF_BINARY) break;
-            Value *slot = rn_shape_slot(L, *receiver, fn->constants[p[3].a].as.str);
+            if (!slot) slot = leaf_field(L, receiver, fn->constants[p[3].a].as.str);
             if (!slot) return false;
             writes[i / 5] = (Pending){slot, result};
         }

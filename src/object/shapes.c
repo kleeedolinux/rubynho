@@ -46,8 +46,10 @@ static uint32_t shape_transition(rn_State *L, const Instance *instance)
         if (!parent || parent > table->count ||
             table->nodes[parent].depth != fields->len - 1) return 0;
     }
-    uint64_t hash = key.as.str->hash;
-    unsigned bucket = (unsigned)(hash ^ (hash >> 32) ^ (parent * 167u)) & (SHAPE_BUCKETS - 1);
+    /* Equal fingerprints may share a layout. The low bits must match
+     * the initial bucket in rn_shape_probe, which checks actual names. */
+    uint32_t hash = (uint32_t)key.as.str->hash;
+    unsigned bucket = (unsigned)(hash ^ (hash >> 16) ^ (parent * 167u)) & (SHAPE_BUCKETS - 1);
     for (unsigned probe = 0; probe < SHAPE_PROBES; ++probe) {
         uint8_t id = table->transitions[bucket];
         if (!id) {
@@ -60,10 +62,11 @@ static uint32_t shape_transition(rn_State *L, const Instance *instance)
             node->depth = (uint8_t)fields->len;
             unsigned pos = (unsigned)hash & (SHAPE_FIELDS - 1);
             /* At most depth-1 slots are occupied in the parent. */
-            for (unsigned i = 1; i < node->depth && node->slots[pos]; ++i)
+            for (unsigned i = 1; i < node->depth && (node->occupied & (1u << pos)); ++i)
                 pos = (pos + 1) & (SHAPE_FIELDS - 1);
-            if (node->slots[pos]) return 0;
-            node->slots[pos] = node->depth;
+            if (node->occupied & (1u << pos)) return 0;
+            node->occupied |= (uint16_t)(1u << pos);
+            node->slots |= (uint64_t)(node->depth - 1) << (4 * pos);
             table->count = id;
             table->transitions[bucket] = id;
             ++L->stats.shape_count;
@@ -98,11 +101,12 @@ Value *rn_shape_probe(rn_State *L, const FieldShape *node, Hash *fields, String 
     if (fields->len != node->depth) return NULL;
     unsigned pos = (unsigned)name->hash & (SHAPE_FIELDS - 1);
     for (unsigned probe = 0; probe < SHAPE_FIELDS; ++probe) {
-        uint8_t index = node->slots[pos];
-        if (!index || index > fields->len) return NULL;
-        Entry *entry = &fields->entries[index - 1];
+        if (!(node->occupied & (1u << pos))) return NULL;
+        unsigned index = (unsigned)(node->slots >> (4 * pos)) & 15u;
+        if (index >= fields->len) return NULL;
+        Entry *entry = &fields->entries[index];
         if (rn_ivar_matches(entry, name)) {
-            name->ivar_hint = index;
+            name->ivar_hint = (uint8_t)(index + 1);
             ++L->stats.shape_hits;
             return &entry->value;
         }

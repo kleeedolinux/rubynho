@@ -14,10 +14,14 @@ enum {
 };
 
 typedef struct {
-    uint64_t hash;
+    /* One four-bit entry index per bucket. A separate bit mask keeps
+     * index zero distinct from an empty bucket, even at full capacity. */
+    uint64_t slots;
+    uint32_t hash; /* Layout fingerprint only. Lookups verify the key. */
+    uint16_t occupied;
     uint8_t parent, depth;
-    uint8_t slots[SHAPE_FIELDS]; /* One-based entry indices, zero if empty. */
 } FieldShape;
+_Static_assert(SHAPE_FIELDS == 16, "packed field indices are four bits");
 
 struct ShapeTable {
     FieldShape nodes[SHAPE_LIMIT + 1];
@@ -32,7 +36,7 @@ void rn_shape_append(rn_State *L, Instance *instance);
 Value *rn_shape_probe(rn_State *L, const FieldShape *node, Hash *fields, String *name);
 Value *rn_untracked_slot(Hash *fields, const String *name);
 
-#if defined(__GNUC__) || defined(__clang__)
+#if !defined(__OPTIMIZE_SIZE__) && (defined(__GNUC__) || defined(__clang__))
 #define RN_SHAPE_INLINE static inline __attribute__((always_inline))
 #else
 #define RN_SHAPE_INLINE static inline
@@ -55,7 +59,7 @@ RN_SHAPE_INLINE bool rn_ivar_matches(const Entry *entry, const String *name)
     }
 }
 
-/* Both callers check for an instance, its ivar table and a short key.
+/* Callers check for an instance, its ivar table and a short key.
  * The hint is only an index, never a pointer. Borrow the result only for
  * the immediate read or write, before any mutation or Ruby call. */
 RN_SHAPE_INLINE Value *rn_shape_cached(rn_State *L, const Instance *instance, String *name)
