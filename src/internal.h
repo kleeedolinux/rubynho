@@ -1,0 +1,224 @@
+#ifndef RN_INTERNAL_H
+#define RN_INTERNAL_H
+#include "rubynho.h"
+#include "bytecode.h"
+#include <string.h>
+#include <limits.h>
+#include <stdatomic.h>
+
+#define RN_STACK_MAX 2048
+#define RN_MAX_DEPTH 96
+#define RN_PARSE_DEPTH 128
+#define RN_SOURCE_MAX (4u*1024u*1024u)
+
+typedef struct Obj Obj;
+typedef struct String String;
+typedef struct Array Array;
+typedef struct Hash Hash;
+typedef struct Class Class;
+typedef struct Instance Instance;
+typedef struct Range Range;
+typedef struct Function Function;
+typedef struct Env Env;
+typedef struct Proc Proc;
+typedef struct BigInt BigInt;
+
+typedef struct {
+    rn_Type type;
+    union {
+        bool boolean;
+        int64_t i;
+        double f;
+        rn_CFunction native;
+        Obj *obj;
+        String *str;
+        Array *array;
+        Hash *hash;
+        Class *klass;
+        Instance *instance;
+        Range *range;
+        Function *fn;
+        Proc *proc;
+        BigInt *big;
+    } as;
+} Value;
+static inline Value rn_nil(void) { return (Value){.type=RN_NIL}; }
+static inline Value rn_bool(bool b) { return (Value){.type=RN_BOOL,.as.boolean=b}; }
+static inline Value rn_int(int64_t i) { return (Value){.type=RN_INTEGER,.as.i=i}; }
+static inline Value rn_float(double f) { return (Value){.type=RN_FLOAT,.as.f=f}; }
+static inline Value rn_native(rn_CFunction f) { return (Value){.type=RN_NATIVE,.as.native=f}; }
+static inline Value rn_obj(rn_Type type, void *p) {
+    return p ? (Value){.type=type,.as.obj=p} : rn_nil();
+}
+static inline bool rn_truthy(Value v) { return v.type!=RN_NIL && (v.type!=RN_BOOL || v.as.boolean); }
+static inline bool rn_isstr(Value v) { return v.type==RN_STRING || v.type==RN_SYMBOL; }
+static inline bool rn_isnum(Value v) { return v.type==RN_INTEGER || v.type==RN_FLOAT || v.type==RN_BIGINT; }
+struct Obj {
+    Obj *next, *gray;
+    uint32_t size;
+    uint8_t type;
+    bool marked;
+};
+struct String { Obj obj; size_t len; uint64_t hash;
+    String *storage;
+    char *data;
+    unsigned locks;
+    bool frozen;
+    char bytes[]; };
+static inline bool rn_name_is(const String *s, const char *name) {
+    return s && s->len==strlen(name) && memcmp(s->data,name,s->len)==0;
+}
+struct Array { Obj obj; size_t len, cap; Value *items; };
+typedef struct { Value key, value; uint64_t hash; } Entry;
+struct Hash { Obj obj; size_t len, cap; Entry *entries; uint32_t *slots; Array *defaults; };
+struct Range { Obj obj; Value start, end; bool exclusive; };
+struct Class { Obj obj; String *name; Class *super, *origin, *outer; Hash *methods, *singleton, *constants, *ivars, *classvars; bool module, included; };
+struct Instance { Obj obj; Class *klass; Hash *ivars, *singleton; };
+typedef struct {
+    Instance instance;
+    Value source, stride, parameter;
+    size_t index;
+    uint8_t method;
+} Enumerator;
+struct Function {
+    Obj obj;
+    String *name, *source;
+    Insn *code;
+    size_t count, capacity;
+    Value *constants;
+    size_t const_count, const_capacity;
+    uint32_t locals, arity, min_arity;
+    bool block, captures, has_rest, keywords, keyword_required;
+    uint32_t post_count;
+    void *jit;
+};
+struct Env { Obj obj; Env *parent; size_t count; Value values[]; };
+struct Proc { Obj obj; Function *fn; Env *env; Value self, block; Class *owner; bool active; };
+typedef struct Frame {
+    Function *fn;
+    Env *env;
+    Class *owner;
+    Value self, block;
+    uint32_t line;
+    size_t base;
+    struct Frame *prev;
+} Frame;
+
+struct rn_State {
+    rn_Config config;
+    rn_Stats stats;
+    rn_Status status;
+    char error[512];
+    Value *stack; /* capacity RN_STACK_MAX, stable, top is first free slot */
+    size_t base, top;
+    Frame *frame;
+    unsigned depth, busy;
+    size_t output_used;
+    uint64_t remaining;
+    atomic_bool interrupted;
+    Obj *objects, *gray;
+    size_t gc_threshold;
+    Hash *globals, *constants, *natives, *registry;
+    int64_t next_ref;
+    Class *enumerator_class, *module_class, *exception_class, *false_class, *object_class, *classes[RN_ENV+1];
+    Value main, unwind_target, unwind_value;
+    bool initializing, writing;
+    Value pending_exception;
+    size_t message_offset;
+    unsigned gc_paused;
+};
+
+/* Root: memory, GC, state, sandbox. NULL returned on error with L->status set.
+ * rn_alloc_obj zero-initializes. rn_resize uses exact old/new byte sizes.
+ * GC is explicit or at safe points, never implicit inside an allocation. */
+bool rn_fail(rn_State *L, rn_Status status, const char *fmt, ...);
+bool rn_reserve(rn_State *L, size_t bytes);
+void rn_release(rn_State *L, size_t bytes);
+void *rn_resize(rn_State *L, void *ptr, size_t old_size, size_t new_size);
+void *rn_alloc_obj(rn_State *L, rn_Type type, size_t size);
+String *rn_string_new(rn_State *L, size_t len);
+uint64_t rn_string_hash_extend(uint64_t h, const char *data, size_t len);
+uint64_t rn_string_hash(const char *data, size_t len);
+bool rn_hash_find_bytes(const Hash *h, const char *data, size_t len, rn_Type type, Value *out);
+bool col_equal_budget(rn_State *L, Value a, Value b, bool *out);
+void rn_string_seal(String *s);
+String *rn_string(rn_State *L, const char *data, size_t len);
+Value rn_str(rn_State *L, const char *data, size_t len);
+Value rn_symbol(rn_State *L, const char *data, size_t len);
+bool rn_charge(rn_State *L, uint64_t cost);
+static inline bool rn_tick(rn_State *L) {
+    if (!L->remaining || atomic_load_explicit(&L->interrupted, memory_order_relaxed))
+        return rn_charge(L, 1);
+    --L->remaining;
+    ++L->stats.instructions;
+    return true;
+}
+bool rn_write(rn_State *L, const char *s, size_t len);
+bool rn_enter(rn_State *L);
+void rn_leave(rn_State *L);
+void rn_safepoint(rn_State *L);
+bool rn_push(rn_State *L, Value v);
+
+/* compiler */
+Function *rn_compile(rn_State *L, const char *source, size_t len, const char *name);
+
+/* vm. Caller roots args and receiver on stack across calls. */
+bool rn_execute(rn_State *L, Function *fn, Value self, Class *owner, Env *parent,
+                int argc, const Value *argv, Value block, Value *out);
+bool rn_call_proc(rn_State *L, Value proc, int argc, const Value *argv, Value *out);
+/* api */
+bool rn_invoke_native(rn_State *L, rn_CFunction fn, int argc, const Value *argv, Value *out);
+
+/* jit */
+bool rn_jit_loop(rn_State *L, Function *fn, size_t header, size_t tail,
+                 Value *locals, size_t nlocals, size_t *next_pc);
+void rn_jit_free(rn_State *L, Function *fn);
+
+/* object */
+bool rn_init_classes(rn_State *L);
+Class *rn_class_of(rn_State *L, Value v);
+bool rn_send(rn_State *L, Value recv, String *name, int argc, const Value *argv, Value block, Value *out);
+bool rn_super(rn_State *L, Class *owner, Value recv, String *name, int argc, const Value *argv, Value block, Value *out);
+bool rn_define(rn_State *L, Class *owner, Value recv, Function *fn, bool singleton);
+bool rn_open_class(rn_State *L, Class *owner, Value super, Function *body, bool module, Class **out);
+bool rn_get_ivar(rn_State *L, Value recv, String *name, Value *out);
+bool rn_set_ivar(rn_State *L, Value recv, String *name, Value value);
+bool rn_get_scoped_const(rn_State *L, Class *owner, String *name, Value *out);
+bool rn_get_const(rn_State *L, Class *owner, String *name, Value *out);
+bool rn_set_const(rn_State *L, Class *owner, String *name, Value value);
+
+/* collections. Misses return nil. */
+Array *rn_array(rn_State *L, size_t capacity);
+bool rn_array_push(rn_State *L, Array *a, Value v);
+bool rn_array_set(rn_State *L, Array *a, int64_t index, Value v);
+Value rn_array_get(const Array *a, int64_t index);
+Hash *rn_hash(rn_State *L);
+bool rn_hash_set(rn_State *L, Hash *h, Value key, Value v);
+Value rn_hash_get(const Hash *h, Value key);
+bool rn_hash_find(const Hash *h, Value key, Value *out);
+bool rn_table_set(rn_State *L, Hash *h, String *name, Value v);
+Value rn_table_get(const Hash *h, const String *name);
+bool rn_equal(Value a, Value b);
+
+/* numeric. Handles all operators including non-numeric via dispatch. */
+bool rn_binary(rn_State *L, Op op, Value a, Value b, Value *out);
+bool rn_unary(rn_State *L, Op op, Value a, Value *out);
+bool rn_parse_integer(rn_State *L, const char *s, size_t len, int base, Value *out);
+String *rn_big_string(rn_State *L, BigInt *n, int base);
+double rn_big_double(const BigInt *n);
+int rn_numeric_compare(Value a, Value b);
+uint64_t rn_big_hash(const BigInt *n);
+void rn_big_free(rn_State *L, BigInt *n);
+
+/* string */
+String *rn_format(rn_State *L, Value v, bool inspect);
+
+/* Built-in dispatch: return true when handled. false with RN_OK = unhandled.
+ * Object team orchestrates. All temporarily unrooted heap values must be
+ * protected across VM calls via stack or L->gc_paused. */
+#define RN_METHOD_ARGS rn_State *L, Value recv, String *name, int argc, const Value *argv, Value block, Value *out
+bool rn_numeric_method(RN_METHOD_ARGS);
+bool rn_string_method(RN_METHOD_ARGS);
+bool rn_collection_method(RN_METHOD_ARGS);
+bool rn_core_method(RN_METHOD_ARGS);
+#endif
