@@ -49,6 +49,37 @@ output are identical. Each column reports the median elapsed milliseconds
 for one build, including process startup. This mode only compares the two
 Rubynho builds. Use the default mode for an external mruby comparison.
 
+## Paired measurements for 0.4.0
+
+On macOS arm64 with Apple Clang 21 and `-O3`, the harness compared
+`9b423c4` and `35f52b2` with the default JIT and 21 alternating trials per
+build. The measurements include process startup and configuration.
+Each run checked the result. All 11 workloads also returned the same
+result and used the same instruction budget across releases in separate
+checks with the interpreter, portable JIT and native JIT enabled.
+
+| Script | 0.3.0 (ms) | 0.4.0 (ms) | Change |
+| --- | ---: | ---: | ---: |
+| startup | 10.03 | 8.56 | -14.7% |
+| integers | 11.89 | 11.78 | -0.9% |
+| branches | 14.05 | 14.18 | +0.9% |
+| recursion | 20.41 | 19.71 | -3.4% |
+| dispatch | 44.25 | 43.91 | -0.8% |
+| arrays | 17.13 | 9.40 | -45.1% |
+| gc | 23.68 | 23.93 | +1.1% |
+| strings | 40.25 | 40.30 | +0.1% |
+| polymorphic | 57.64 | 57.41 | -0.4% |
+| fields | 77.06 | 58.31 | -24.3% |
+| division | 177.26 | 184.66 | +4.2% |
+
+The array loop uses the new [counted loop specialization](../docs/jit.md).
+The sprite updates two position fields per iteration using
+[verified slot hints](../docs/shapes.md). System load varied during
+measurement. A separate run showed the same direction for these two
+workloads, with elapsed time falling from 11.38 to 5.83 ms on arrays
+and from 50.68 to 37.02 ms on fields. Division took longer in both runs.
+Avoid inferring a general speedup from these measurements.
+
 ## Paired measurements for 0.3.0
 
 On macOS arm64 with Apple Clang 21 and `-O3`, we compared `eb508f3` with
@@ -154,7 +185,7 @@ build/rubynho --stats bench/gc.rb
 build/tiny/rubynho --memory 32768 --stats bench/gc.rb
 ```
 
-In 0.3.0 the default VM peaked at 97,916 tracked bytes with 163 collections.
-The compact VM under a 32 KiB limit peaked at 28,524 bytes with 971
+In 0.4.0 the default VM peaked at 98,358 tracked bytes with 162 collections.
+The compact VM under a 32 KiB limit peaked at 28,726 bytes with 971
 collections. Smaller limits trade memory for more frequent full collections.
 These numbers exclude host allocations and process overhead.
