@@ -3,7 +3,10 @@
 Rubynho starts in the bytecode VM. The default JIT translates hot integer
 loops into a compact sequence of checked operations. A portable C evaluator
 runs this sequence and fuses simple counter loops with optional additive
-reductions. No executable memory is needed in this mode.
+reductions. It also recognizes sums and differences selected by comparing
+a remainder or bit mask with a constant. The bound, stride and filter must
+stay fixed. Each arm retains its own work charge. No executable memory is
+needed in this mode.
 
 The optional native backend emits machine code on little-endian LP64
 AArch64 and x86-64 systems running macOS or Linux. The host must explicitly
@@ -29,8 +32,22 @@ with one exit comparison (`<`, `<=`, `>`, `>=`, `==`, or `!=`).
 Supported operands include signed 64-bit integer constants and locals
 in the current scope. Operations include assignment, addition,
 subtraction, multiplication, negation, bitwise operations, and remainders
-with a positive constant divisor. Sends, allocation, captured outer
-variables and other unsupported operations continue in the VM.
+with a positive constant divisor. Allocation, captured outer variables
+and general method calls continue in the VM.
+
+For a straight-line loop over one array local, the portable evaluator can
+compile integer reads and one in-bounds integer write per iteration. It
+accepts negative indexes. A later read of the same element observes the
+pending write. The evaluator commits it only after all guards succeed and
+the host budget check passes. A change of type, an out-of-range index or
+an overflowing operation returns control to the interpreter at the start
+of that iteration.
+
+The interpreter and JIT share a check for built-in array access. Each
+trace entry requires a cached lookup showing no Ruby override, a check
+for registered C overrides, and sufficient call depth. Collection and
+method edits clear the cache. Even with native execution enabled, array
+references remain in C and never enter generated machine code.
 
 The portable evaluator supports one additional integer comparison in
 the loop body, such as an `if` or `unless`. It compiles both paths,

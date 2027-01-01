@@ -81,7 +81,16 @@ needed to mark a deep cycle. Each sweep releases unreachable buffers and
 native code pages. Weak method cache entries are flushed before marking.
 
 Automatic collection runs at safe points. The next threshold depends on
-the live allocation count in bytes and remaining quota. Collection cost
+the live allocation count in bytes and remaining quota. To reduce allocator
+traffic, an automatic collection can retain storage from small arrays with
+matching inline capacities until the next collection. The cache is limited
+to 64 KiB, one thirty-second of the memory quota and a fraction of the
+next growth allowance, whichever is smallest. The VM counts all retained
+bytes against the quota and zeroes each cell before reuse. It releases
+unused cells before reporting quota exhaustion, at the next collection
+or when the state closes. Calling `rn_gc` explicitly leaves no spare cells.
+
+Collection cost
 scales with the live graph and the number of allocated objects. There is no
 hard pause-time bound. `make stress` runs the suite under ASan and UBSan
 with native code disabled and requests a collection at the first safe point
