@@ -27,6 +27,17 @@ The host can suspend and resume compilation and execution of existing
 traces with `rn_setjit`. The cache belongs to each function and is freed
 when the function is collected.
 
+## Checked batch arithmetic
+
+The portable compiler can evaluate a whole batch of an ascending loop
+such as `while i < limit; sum += i; i += step; end`. The bound and
+positive stride must stay fixed. It computes the number of iterations
+from the remaining work budget, the guard and the batch limit. For a
+nonnegative counter it can sum the arithmetic progression directly.
+A batch must fit the counter updates, the reduction and every intermediate
+operation in signed 64-bit integers. If any check fails, execution retries
+the ordinary trace. The VM can then promote the first overflowing operation.
+
 ## Coverage and counters
 
 On the 32nd taken backedge, the compiler tries to lower a loop
@@ -103,6 +114,15 @@ executes the common prefix once per iteration, and runs only the selected
 branch. Native mode uses the portable evaluator for these branches,
 division and remainders whose divisors are not powers of two.
 
+With a nonnegative counter increasing by one, the compiler can count
+the matching iterations of a periodic condition such as `i % 3 == 0`
+or `(i & 7) != 4`. It sums the counter or a constant per path, charges
+each path its own cost and retains the last remainder if the program
+saved it. To rule out an overflow hidden by later cancellation, it
+checks each path's contribution in isolation and their combined effect.
+The terms on each path have one sign, so these endpoints and the starting
+value bound every prefix of the batch.
+
 ### Object calls
 
 A straight-line loop can call several short, fixed-arity Ruby methods
@@ -124,6 +144,13 @@ while i < limit
   i += 1
 end
 ```
+
+A move such as `@x += @dx` followed by `@y -= @dy` can use two checked
+multiplications to compute the displacement of a batch. Each destination
+must have a single update per path and its increment must remain fixed
+across both paths. When receivers alternate, the first path executes one
+extra time in an odd batch. Each update uses its own path count. A later
+read of the first update, such as `@y += @x`, keeps per-iteration execution.
 
 Each path has its own operations, writes and instruction cost. A batch
 ending after an odd number of iterations publishes the swapped bindings.
@@ -155,6 +182,12 @@ Integer fields and object references use part of the local slot allowance.
 A trace can compile but never run if a local fails its integer type check.
 A zero native entry count can also indicate unsupported hardware,
 insufficient memory, or a host policy that disallows executable mappings.
+
+The [batch tests](../tests/jit/batches.c) compare grouped execution
+with the general trace evaluator, including odd lengths, divergent
+field deltas, opposite updates and overflow. They also interrupt Ruby
+loops at individual budget cutoffs and compare captured fields, locals,
+error messages and work totals with the interpreter.
 
 ## Safety boundaries
 

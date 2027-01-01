@@ -32,6 +32,26 @@ static bool mul_overflow(int64_t a, int64_t b, int64_t *out)
 }
 #endif
 
+/* Number of laps until the ascending counter reaches or passes the
+ * bound. A positive distance can span the whole unsigned range. */
+static int64_t batch_count(int64_t start, int64_t bound, int64_t stride, size_t limit)
+{
+    if (start >= bound || stride <= 0 || limit > INT32_MAX) return 0;
+    uint64_t distance = (uint64_t)bound - (uint64_t)start;
+    uint64_t count = (distance - 1) / (uint64_t)stride + 1;
+    return (int64_t)(count < limit ? count : limit);
+}
+
+/* For nonnegative counters all prefix sums lie between the endpoints.
+ * batch_count caps n at INT32_MAX, so the triangular factor always fits. */
+static bool series(int64_t first, int64_t step, int64_t n, int64_t *sum)
+{
+    int64_t base, delta;
+    return first >= 0 && !mul_overflow(first, n, &base) &&
+           !mul_overflow(step, n * (n - 1) / 2, &delta) &&
+           !add_overflow(base, delta, sum);
+}
+
 /* Fuse a counted loop and optional additive reduction. Only the counter
  * and accumulator may change, so we can hoist the bound and stride. */
 static bool counted(const JTrace *t, int64_t *slots, size_t limit, size_t *done)
@@ -56,6 +76,17 @@ static bool counted(const JTrace *t, int64_t *slots, size_t limit, size_t *done)
 
     const int64_t bound = slots[guard.rhs], stride = slots[step.rhs];
     int64_t value = slots[index], sum = reduce ? slots[acc] : 0;
+    int64_t count = batch_count(value, bound, stride, limit);
+    int64_t end, offset, contribution, final_sum = 0;
+    if (count && !mul_overflow(stride, count, &offset) &&
+        !add_overflow(value, offset, &end) &&
+        (!reduce || (series(value, stride, count, &contribution) &&
+                     !add_overflow(sum, contribution, &final_sum)))) {
+        slots[index] = end;
+        if (reduce) slots[acc] = final_sum;
+        *done = (size_t)count;
+        return true;
+    }
     size_t n = 0;
     for (; n < limit && value < bound; ++n) {
         int64_t next, total;
@@ -75,6 +106,116 @@ static bool counted(const JTrace *t, int64_t *slots, size_t limit, size_t *done)
 static bool fixed_in_pair(const JTrace *a, const JTrace *b, unsigned slot)
 {
     return slot < J_TEMP && (slot >= J_LOCALS || (!a->output[slot] && !b->output[slot]));
+}
+
+/* One path contributes terms of a single sign to a destination. Check
+ * both its isolated endpoint and its endpoint after the other path.
+ * Every prefix, including interleaved opposite updates, lies within those
+ * four corners. If a corner does not fit, retry the ordinary trace. */
+static bool add_path(int64_t start, int64_t *result, uint8_t op, int64_t total)
+{
+    int64_t alone;
+    if (op == OP_ADD)
+        return !add_overflow(start, total, &alone) &&
+               !add_overflow(*result, total, result);
+    return !sub_overflow(start, total, &alone) &&
+           !sub_overflow(*result, total, result);
+}
+
+/* A field is an integer input during an allocation-free batch. Recognize
+ * independent translations such as x += dx and y -= dy. The two paths of
+ * an alternating receiver may update different fields. Require the same
+ * ascending counter and bound on both. Never expose speculative writes. */
+static bool translations(const JTrace *a, const JTrace *b, int64_t *slots,
+                         size_t limit, size_t *done)
+{
+    if (a->nops < 2) return false;
+    JOp guard = a->ops[0], step = a->ops[a->nops - 1];
+    if (guard.op != OP_LT || guard.lhs >= a->nlocals || step.op != OP_ADD ||
+        step.lhs != guard.lhs || !fixed_in_pair(a, b, guard.rhs) ||
+        !fixed_in_pair(a, b, step.rhs)) return false;
+    int64_t n = batch_count(slots[guard.lhs], slots[guard.rhs], slots[step.rhs], limit);
+    if (!n) return false;
+    int64_t updated[J_LOCALS];
+    memcpy(updated, slots, a->nlocals * sizeof *slots);
+    unsigned paths = a == b ? 1 : 2;
+    for (unsigned p = 0; p < paths; ++p) {
+        const JTrace *t = p ? b : a;
+        if (t->nops < 2) return false;
+        JOp g = t->ops[0], s = t->ops[t->nops - 1];
+        if (g.op != guard.op || g.lhs != guard.lhs || g.rhs != guard.rhs ||
+            s.op != step.op || s.lhs != step.lhs || s.rhs != step.rhs) return false;
+        int64_t runs = paths == 1 ? n : p ? n / 2 : n - n / 2;
+        /* Each unique temporary must be written only to its left operand.
+         * This excludes extra aliases such as 'last = (obj.x += dx)'. */
+        unsigned outputs = 0;
+        for (unsigned i = 0; i < t->nlocals; ++i) outputs += t->output[i] != 0;
+        if (outputs + 1 != t->nops) return false;
+        for (unsigned i = 1; i < t->nops; ++i) {
+            JOp op = t->ops[i];
+            if ((op.op != OP_ADD && op.op != OP_SUB) || op.lhs >= t->nlocals ||
+                t->output[op.lhs] != op.dst || !fixed_in_pair(a, b, op.rhs)) return false;
+            int64_t delta;
+            if (mul_overflow(slots[op.rhs], runs, &delta) ||
+                !add_path(slots[op.lhs], &updated[op.lhs], op.op, delta)) return false;
+        }
+    }
+    memcpy(slots, updated, a->nlocals * sizeof *slots);
+    *done = (size_t)n;
+    return true;
+}
+
+/* The matching counter values of i % period == target form an arithmetic
+ * progression. A nonnegative counter and unit stride let us bound both
+ * arms independently. Masks of the form 2^k - 1 have the same period. */
+static bool periodic_sum(const JTrace *a, const JTrace *b, int64_t *slots,
+                         unsigned acc, size_t limit, size_t *spent, size_t *done)
+{
+    JOp guard = a->ops[0], filter = a->ops[1], check = a->ops[2];
+    int64_t start = slots[guard.lhs], bound = slots[guard.rhs];
+    if (!limit || limit > INT32_MAX || start < 0 || start >= bound ||
+        slots[a->ops[a->nops - 1].rhs] != 1 || check.lhs != filter.dst ||
+        (check.op != OP_EQ && check.op != OP_NE)) return false;
+    int64_t period = slots[filter.rhs], target = slots[check.rhs];
+    if (filter.op == OP_AND) {
+        if (period < 0 || period == INT64_MAX || (period & (period + 1))) return false;
+        ++period;
+    } else if (filter.op != OP_MOD) return false;
+    if (period <= 0 || target < 0 || target >= period) return false;
+    int64_t n = bound - start;
+    if (n > (int64_t)limit) n = (int64_t)limit;
+    int64_t offset = target - start % period;
+    if (offset < 0) offset += period;
+    int64_t hits = offset < n ? 1 + (n - offset - 1) / period : 0;
+    const JTrace *hit = check.op == OP_EQ ? a : b;
+    const JTrace *miss = check.op == OP_EQ ? b : a;
+    int64_t sum = slots[acc];
+    for (unsigned p = 0; p < 2; ++p) {
+        const JTrace *t = p ? miss : hit;
+        int64_t runs = p ? n - hits : hits;
+        if (!runs || t->nops == 4) continue;
+        JOp op = t->ops[3];
+        int64_t total;
+        if (op.rhs == guard.lhs) {
+            int64_t matching = 0;
+            /* A hit implies offset < n and start + n <= bound. */
+            if (hits && !series(start + offset, period, hits, &matching)) return false;
+            total = matching;
+            if (p) {
+                if (!series(start, 1, n, &total)) return false;
+                total -= matching;
+            }
+        } else if (op.rhs == filter.dst || mul_overflow(slots[op.rhs], runs, &total))
+            return false;
+        if (!add_path(slots[acc], &sum, op.op, total)) return false;
+    }
+    slots[guard.lhs] = start + n;
+    slots[acc] = sum;
+    for (unsigned i = 0; i < a->nlocals; ++i)
+        if (a->output[i] == filter.dst) slots[i] = (start + n - 1) % period;
+    *spent = (size_t)hits * hit->cost + (size_t)(n - hits) * miss->cost;
+    *done = (size_t)n;
+    return true;
 }
 
 /* Both paths can use the counter or its transformed value to choose an
@@ -120,6 +261,7 @@ static bool filtered_sum(const JTrace *a, const JTrace *b, int64_t *slots,
         }
     }
 
+    if (periodic_sum(a, b, slots, acc, limit, spent, done)) return true;
     const int64_t divisor = slots[filter.rhs], target = slots[check.rhs];
     if (filter.op == OP_MOD && divisor <= 0) return false;
     int64_t value = slots[index], sum = slots[acc], last = 0;
@@ -280,6 +422,7 @@ size_t j_portable(const JTrace *t, int64_t *slots, size_t limit)
 {
     if (!slots || !limit || !j_valid(t) || t->branch || t->array) return 0;
     size_t fused;
+    if (t->objects && translations(t, t, slots, limit, &fused)) return fused;
     if (counted(t, slots, limit, &fused)) return fused;
     return j_execute(t, NULL, slots, limit, NULL, NULL, NULL, NULL);
 }
@@ -294,6 +437,8 @@ size_t j_alternate(const JTrace *a, const JTrace *b, int64_t *slots, size_t limi
         memcmp(a->local, b->local, a->nlocals * sizeof *a->local) ||
         memcmp(a->constants, b->constants, a->nconstants * sizeof *a->constants))
         return 0;
+    size_t fused;
+    if (translations(a, b, slots, limit, &fused)) return fused;
     return j_execute(a, b, slots, limit, NULL, NULL, NULL, NULL);
 }
 
