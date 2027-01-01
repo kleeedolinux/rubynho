@@ -27,9 +27,12 @@ $(EMBED): $(BUILD)/examples/embed.o $(LIB)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 $(BUILD)/sandbox: $(BUILD)/examples/sandbox.o $(LIB)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-example: $(EMBED) $(BUILD)/sandbox
+$(BUILD)/frame: $(BUILD)/examples/frame.o $(LIB)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+example: $(EMBED) $(BUILD)/sandbox $(BUILD)/frame
 	$(EMBED)
 	$(BUILD)/sandbox
+	$(BUILD)/frame
 unit: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "$$t"; "$$t"; done
 test check: all unit example
@@ -72,6 +75,6 @@ amalgamation:
 	$(BUILD)/dist/embed
 clean:
 	$(RM) -r $(BUILD)/bench $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist $(BUILD)/tiny
-	$(RM) $(CLI) $(LIB) $(EMBED) $(BUILD)/sandbox $(BUILD)/userdata
+	$(RM) $(CLI) $(LIB) $(EMBED) $(BUILD)/sandbox $(BUILD)/frame $(BUILD)/userdata
 .SECONDARY:
--include $(BUILD)/bench/pauses.d $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(BUILD)/examples/sandbox.d $(addsuffix .d,$(TESTS))
+-include $(BUILD)/bench/pauses.d $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(BUILD)/examples/sandbox.d $(BUILD)/examples/frame.d $(addsuffix .d,$(TESTS))
