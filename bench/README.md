@@ -49,6 +49,101 @@ output are identical. Each column reports the median elapsed milliseconds
 for one build, including process startup. This mode only compares the two
 Rubynho builds. To alternate between mruby and Rubynho use `PAIR_MRUBY`.
 
+## Embedded runtime comparison
+
+Use the optional [paired C host](paired.c) to measure CPU time after
+compilation. Only this benchmark links mruby. The runtime, examples and
+regular tests have no mruby dependency.
+
+```sh
+MRUBY_CONFIG=/path/to/mruby-config make bench-paired
+make bench-embedded
+```
+
+For each script the paired host removes the final `puts` wrapper in
+memory so both engines return the same integer. It creates fresh states,
+compiles before timing, then measures `mrb_top_run` or `rn_pcall` with
+`clock()`. It checks the result after every call. Each engine gets a
+warmup and 21 timed calls. The first engine alternates between pairs.
+The startup row only measures the trivial expression.
+
+The first pair of columns reports this test. The last pair reports
+[separate runs](#protected-call-timing) of `make bench-embedded`, which
+keeps `puts` and captures its output. All times are median CPU
+**microseconds**. Compare within each pair. Apple Clang 21.0.0 built
+Rubynho 0.9.0 (`883a47b`) and 0.10.0 (`f3998fb`) with `-O3` and the
+default portable JIT on macOS 26.6 arm64. The reference was mruby 3.4.0
+with the default `rake` build. The machine was under heavy load. Repeat
+on an idle machine before interpreting small differences.
+
+| Script | mruby 3.4.0 | Rubynho 0.10 | 0.9 with output | 0.10 with output |
+| --- | ---: | ---: | ---: | ---: |
+| startup | 2 | 1 | 2 | 1 |
+| integers | 113,736 | 16 | 10 | 9 |
+| branches | 161,928 | 21 | 16 | 17 |
+| recursion | 10,041 | 30 | 11,644 | 25 |
+| dispatch | 21,290 | 10 | 10 | 9 |
+| arrays | 43,972 | 3,081 | 3,141 | 3,141 |
+| gc | 8,940 | 5,258 | 5,485 | 5,449 |
+| strings | 13,642 | 13,727 | 14,224 | 14,499 |
+| polymorphic | 22,967 | 27 | 12 | 14 |
+| fields | 34,252 | 21 | 10 | 16 |
+| division | 135,810 | 19 | 13 | 19 |
+
+The integer, branch, dispatch, field and division examples allow the
+portable JIT to compute entire groups of iterations at once. The
+[recursive script](recursion.rb) calls `fib(24)` with many repeated
+subproblems. Rubynho 0.10 can [reuse intermediate results](../docs/inline-caches.md#reusing-recursive-integer-results)
+within that call. With output, both versions charged 1,725,569 work units
+and recorded zero loop JIT entries. Work and loop entry counts also
+matched on the other ten scripts. Strings took slightly longer in 0.10
+in both comparisons. These results depend on the operations in each script.
+
+### Native method lookup
+
+Run `make bench-host`. The [host](host.c) measures 100,000 calls per
+trial and reports the median CPU time per call over 21 trials. For
+userdata it rotates the order of the three type counts. Every type
+has a method named `id`. The oldest registration returns 42 and the
+others return 0. Each call must find the oldest registration and return
+42. The host checks the final stack height, tracked memory and work.
+
+| Call | 0.9 (ns) | 0.10 (ns) |
+| --- | ---: | ---: |
+| Ruby method by C string | 149.1 | 167.8 |
+| Ruby method by rooted symbol | 99.0 | 119.2 |
+| Userdata, 1 type | 60.6 | 65.4 |
+| Userdata, 17 types | 85.6 | 67.1 |
+| Userdata, 65 types | 164.7 | 66.2 |
+
+Both libraries used the 0.10 driver. The [userdata cache](../docs/userdata.md#binding-a-group-of-methods)
+remembers a costly lookup while preserving its original charge. Both
+versions charged 0, 1,600,000 and 6,400,000 units per trial respectively.
+The single-type case and ordinary Ruby calls were slower in this run.
+
+### Incremental steps with sprites
+
+Run `make bench-pauses` and then `build/bench/pauses --game`. The
+[driver](pauses.c) starts with 16,384 rooted sprites. It excludes the
+initial root snapshot, then measures each 32-unit step together with
+one handle release on each of the first 128 steps. It also times the
+releases separately. Total time already includes the releases.
+
+| Elapsed time in µs | 0.9 | 0.10 |
+| --- | ---: | ---: |
+| 99th percentile step | 2.75 | 1.21 |
+| Longest step | 48.83 | 20.33 |
+| All releases | 42.25 | 49.46 |
+| All timed steps | 633.41 | 430.44 |
+
+Both libraries used the 0.10 driver and a monotonic clock. Each run
+warms up once and reports the median over 21 cycles. The driver takes
+the nearest-rank 99th percentile within each cycle. Each cell above is
+the median of nine runs, alternating the order of the two versions.
+The longest step varied substantially with scheduling. The nine 0.10
+runs reported values from 3.58 to 108.96 µs. These measurements cannot
+bound frame time or predict the cost of host finalizers.
+
 ## Rubynho 0.9.0 and mruby 3.4.0
 
 Apple Clang 21 compiled Rubynho 0.9.0 (`6553175`) and 0.8.0
