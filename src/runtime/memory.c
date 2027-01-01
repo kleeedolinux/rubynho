@@ -1,11 +1,11 @@
-#include "internal.h"
+#include "spares.h"
 #include <stdlib.h>
 
 /* All external buffers and executable pages share the same quota. An
  * unsuccessful growth leaves the caller's old allocation intact. */
 bool rn_reserve(rn_State *L, size_t bytes)
 {
-    if (bytes > L->config.memory_limit - L->stats.memory_used && L->spare_arrays)
+    if (bytes > L->config.memory_limit - L->stats.memory_used)
         rn_release_spares(L);
     if (bytes > L->config.memory_limit - L->stats.memory_used && L->shapes)
         rn_shapes_free(L);
@@ -51,11 +51,12 @@ void *rn_alloc_obj(rn_State *L, rn_Type type, size_t size)
         return NULL;
     }
     Obj *obj;
-    if (type == RN_ARRAY && L->spare_arrays && L->spare_arrays->size == size) {
-        /* Retained cells are already charged to this state. Never expose
-         * references or lengths left behind by an earlier array. */
-        obj = L->spare_arrays;
-        L->spare_arrays = obj->next;
+    Obj **slot = spare_slot(L, type, size);
+    if (slot && *slot && (*slot)->size == size) {
+        /* Retained cells are already charged. Reset the entire cell,
+         * including any flags, storage pointers and inline bytes. */
+        obj = *slot;
+        *slot = obj->next;
         memset(obj, 0, size);
     } else {
         if (!rn_reserve(L, size)) return NULL;

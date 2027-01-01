@@ -1,4 +1,4 @@
-#include "internal.h"
+#include "spares.h"
 
 /* The grey list lives in object headers. Collection itself never allocates,
  * including during recovery from a memory limit or on deep cyclic graphs. */
@@ -129,13 +129,23 @@ static void destroy(rn_State *L, Obj *o)
     rn_resize(L, o, o->size, 0);
 }
 
+static void trim_spares(rn_State *L, size_t bytes)
+{
+    size_t count = sizeof L->spare_strings / sizeof L->spare_strings[0];
+    for (size_t i = 0; i <= count && bytes; ++i) {
+        Obj **slot = i < count ? &L->spare_strings[i] : &L->spare_arrays;
+        while (*slot && bytes) {
+            Obj *cell = *slot;
+            *slot = cell->next;
+            bytes -= bytes < cell->size ? bytes : cell->size;
+            rn_resize(L, cell, cell->size, 0);
+        }
+    }
+}
+
 void rn_release_spares(rn_State *L)
 {
-    while (L->spare_arrays) {
-        Obj *cell = L->spare_arrays;
-        L->spare_arrays = cell->next;
-        rn_resize(L, cell, cell->size, 0);
-    }
+    trim_spares(L, SIZE_MAX);
 }
 
 void rn_destroy_heap(rn_State *L)
@@ -155,7 +165,6 @@ void rn_destroy_heap(rn_State *L)
 
 static void mark_roots(rn_State *L)
 {
-    rn_release_spares(L);
     rn_invalidate_dispatch(L);
     gc_values(L, L->stack, L->top);
     for (Frame *f = L->frame; f; f = f->prev) {
@@ -194,27 +203,26 @@ static void gc_finish(rn_State *L, size_t retained)
     if (growth < 8192) growth = room < 8192 ? room : 8192;
     /* Keep headroom for unrelated allocations without immediately
      * triggering another collection on a full list of spare cells. */
-    while (retained > growth - growth / 8) {
-        Obj *cell = L->spare_arrays;
-        L->spare_arrays = cell->next;
-        retained -= cell->size;
-        rn_resize(L, cell, cell->size, 0);
-    }
+    size_t limit = growth - growth / 32;
+    if (retained > limit) trim_spares(L, retained - limit);
     L->gc_threshold = used + growth;
     if (!room) L->gc_threshold = SIZE_MAX;
 }
 
 static void collect_heap(rn_State *L, bool automatic)
 {
+    /* Unmatched cells consume quota but should not trigger early cycles. */
+    rn_release_spares(L);
+    if (automatic && L->stats.memory_used < L->gc_threshold) return;
     mark_roots(L);
     while (L->gray) {
         Obj *o = L->gray;
         L->gray = o->gray;
         gc_trace(L, o);
     }
-    /* A run of short-lived arrays with the same inline capacity can reuse
-     * its cells for one collection cycle. Never retain an external buffer,
-     * a live reference, or any storage on an explicit host collection. */
+    /* Automatic full collections keep a bounded supply of inline array
+     * and short string cells until the next cycle. Both share one budget.
+     * String backing objects are traced and swept independently. */
     size_t retained = 0;
     size_t allowance = automatic ? L->config.memory_limit / 32 : 0;
     if (allowance > 65536) allowance = 65536;
@@ -226,11 +234,12 @@ static void collect_heap(rn_State *L, bool automatic)
             link = &o->next;
         } else {
             *link = o->next;
-            if (o->type == RN_ARRAY && o->size <= allowance - retained &&
-                (!L->spare_arrays || L->spare_arrays->size == o->size) &&
-                rn_array_embedded((Array *)o)) {
-                o->next = L->spare_arrays;
-                L->spare_arrays = o;
+            Obj **slot = spare_slot(L, o->type, o->size);
+            if (slot && o->size <= allowance - retained &&
+                (!*slot || (*slot)->size == o->size) &&
+                (o->type != RN_ARRAY || rn_array_embedded((Array *)o))) {
+                o->next = *slot;
+                *slot = o;
                 retained += o->size;
             } else destroy(L, o);
         }
@@ -302,6 +311,7 @@ static bool trace_part(rn_State *L, Obj *o)
 static void gc_unit(rn_State *L)
 {
     if (L->gc_phase == RN_GC_IDLE) {
+        rn_release_spares(L);
         mark_roots(L);
         L->gc_phase = RN_GC_MARK;
         return;

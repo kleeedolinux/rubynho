@@ -149,6 +149,7 @@ struct rn_State {
     atomic_bool interrupted;
     bool initializing, writing, callback_keywords, finalizing;
     Obj *objects, *gray, *spare_arrays;
+    Obj *spare_strings[4];
     enum { RN_GC_IDLE, RN_GC_MARK, RN_GC_SWEEP } gc_phase;
     Obj *gc_scan, *gc_pending;
     size_t gc_threshold, gc_index, gc_end;
