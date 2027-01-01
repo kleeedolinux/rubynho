@@ -131,9 +131,13 @@ static void destroy(rn_State *L, Obj *o)
 
 static void trim_spares(rn_State *L, size_t bytes)
 {
-    size_t count = sizeof L->spare_strings / sizeof L->spare_strings[0];
-    for (size_t i = 0; i <= count && bytes; ++i) {
-        Obj **slot = i < count ? &L->spare_strings[i] : &L->spare_arrays;
+    size_t strings = sizeof L->spare_strings / sizeof L->spare_strings[0];
+    size_t arrays = sizeof L->spare_arrays / sizeof L->spare_arrays[0];
+    /* Drop large tuples first so that making room for unrelated allocations
+     * releases fewer cells when the workload mixes several capacities. */
+    for (size_t i = strings + arrays; i && bytes; ) {
+        --i;
+        Obj **slot = i < strings ? &L->spare_strings[i] : &L->spare_arrays[i - strings];
         while (*slot && bytes) {
             Obj *cell = *slot;
             *slot = cell->next;
@@ -237,7 +241,7 @@ static void collect_heap(rn_State *L, bool automatic)
             Obj **slot = spare_slot(L, o->type, o->size);
             if (slot && o->size <= allowance - retained &&
                 (!*slot || (*slot)->size == o->size) &&
-                (o->type != RN_ARRAY || rn_array_embedded((Array *)o))) {
+                (o->type != RN_ARRAY || !((Array *)o)->items || rn_array_embedded((Array *)o))) {
                 o->next = *slot;
                 *slot = o;
                 retained += o->size;

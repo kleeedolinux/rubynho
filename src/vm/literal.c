@@ -21,12 +21,9 @@ bool rn_vm_literal(rn_State *L, Frame *f, Insn insn)
     const Value *items = &L->stack[first];
     Value result;
     if (insn.op == OP_ARRAY) {
-        Array *array = rn_array(L, count);
+        Array *array = rn_array_copy(L, items, count);
         if (!array)
             return false;
-        if (count)
-            memcpy(array->items, items, count * sizeof(Value));
-        array->len = count;
         result = rn_obj(RN_ARRAY, array);
     } else if (insn.op == OP_HASH) {
         Hash *hash = rn_hash(L);

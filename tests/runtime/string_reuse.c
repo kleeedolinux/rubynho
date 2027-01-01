@@ -14,7 +14,7 @@ static void automatic(rn_State *L)
 
 static void empty_pool(rn_State *L)
 {
-    assert(!L->spare_arrays);
+    for (size_t i = 0; i <= RN_ARRAY_INLINE; ++i) assert(!L->spare_arrays[i]);
     for (size_t i = 0; i < sizeof L->spare_strings / sizeof L->spare_strings[0]; ++i)
         assert(!L->spare_strings[i]);
 }
@@ -122,7 +122,7 @@ static void mixed(rn_State *L, size_t limit)
         assert(rn_string(L, "value", 5));
     }
     automatic(L);
-    assert(count == 1 && L->spare_arrays);
+    assert(count == 1 && L->spare_arrays[2]);
     assert(rn_stats(L).memory_used - idle <= limit / 32);
     assert(!rn_gcstep(L, 1));
     empty_pool(L);

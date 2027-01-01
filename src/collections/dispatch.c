@@ -5,10 +5,8 @@ static bool copy(rn_State *L, Value recv, Value *out)
     if (recv.type == RN_ARRAY) {
         const Array *src = recv.as.array;
         if (!rn_charge(L, src->len)) return false;
-        Array *dst = rn_array(L, src->len);
+        Array *dst = rn_array_copy(L, src->items, src->len);
         if (!dst) return false;
-        if (src->len) memcpy(dst->items, src->items, src->len * sizeof(Value));
-        dst->len = src->len;
         *out = rn_obj(RN_ARRAY, dst);
     } else {
         const Hash *src = recv.as.hash;

@@ -77,6 +77,7 @@ struct String {
 static inline bool rn_name_is(const String *s, const char *name) {
     return s && s->len==strlen(name) && memcmp(s->data,name,s->len)==0;
 }
+enum { RN_ARRAY_INLINE = 8 };
 struct Array {
     Obj obj;
     size_t len, cap;
@@ -150,7 +151,7 @@ struct rn_State {
     uint64_t remaining;
     atomic_bool interrupted;
     bool initializing, writing, callback_keywords, finalizing;
-    Obj *objects, *gray, *spare_arrays;
+    Obj *objects, *gray, *spare_arrays[RN_ARRAY_INLINE + 1];
     Obj *spare_strings[4];
     enum { RN_GC_IDLE, RN_GC_MARK, RN_GC_SWEEP } gc_phase;
     Obj *gc_scan, *gc_pending;
@@ -253,6 +254,7 @@ bool rn_set_const(rn_State *L, Class *owner, String *name, Value value);
 
 /* collections. Misses return nil. */
 Array *rn_array(rn_State *L, size_t capacity);
+Array *rn_array_copy(rn_State *L, const Value *values, size_t count);
 bool rn_array_push(rn_State *L, Array *a, Value v);
 bool rn_array_set(rn_State *L, Array *a, int64_t index, Value v);
 Value rn_array_get(const Array *a, int64_t index);

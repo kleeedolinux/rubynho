@@ -1,4 +1,5 @@
 #include "local.h"
+#include "runtime/spares.h"
 
 #define ARRAY_LIMIT (SIZE_MAX / sizeof(Value))
 _Static_assert(ARRAY_LIMIT <= INT64_MAX, "array lengths must fit signed indices");
@@ -27,13 +28,37 @@ Array *rn_array(rn_State *L, size_t capacity)
 {
     /* Co-allocate small literal and tuple data with the non-moving object.
      * A growing array spills once and the collector keeps tracing items. */
-    size_t initial = capacity <= 8 ? capacity : 0;
+    size_t initial = capacity <= RN_ARRAY_INLINE ? capacity : 0;
     Array *a = rn_alloc_obj(L, RN_ARRAY, sizeof(Array) + initial * sizeof(Value));
     if (!a) return NULL;
     if (initial) {
         a->items = a->initial;
         a->cap = initial;
     } else if (capacity && !col_reserve(L, a, capacity)) return NULL;
+    return a;
+}
+
+/* Literals and slices fully initialize every slot. On a cache hit, replace
+ * old values in one pass before linking the fresh array into the heap. */
+Array *rn_array_copy(rn_State *L, const Value *values, size_t count)
+{
+    if (count <= RN_ARRAY_INLINE) {
+        Obj *cell = L->spare_arrays[count];
+        size_t bytes = count * sizeof(Value);
+        if (cell && cell->size == sizeof(Array) + bytes) {
+            L->spare_arrays[count] = cell->next;
+            Array *a = (Array *)cell;
+            a->len = a->cap = count;
+            a->items = count ? a->initial : NULL;
+            if (count) memcpy(a->items, values, bytes);
+            link_cell(L, cell, RN_ARRAY, sizeof(Array) + bytes);
+            return a;
+        }
+    }
+    Array *a = rn_array(L, count);
+    if (!a) return NULL;
+    if (count) memcpy(a->items, values, count * sizeof(Value));
+    a->len = count;
     return a;
 }
 

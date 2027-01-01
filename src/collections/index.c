@@ -31,10 +31,8 @@ static bool span(rn_State *L, const Array *a, const Range *r, int64_t *start, ui
 static bool copy_slice(rn_State *L, const Array *a, size_t pos, size_t n, Value *out)
 {
     if (!rn_charge(L, n)) return false;
-    Array *result = rn_array(L, n);
+    Array *result = rn_array_copy(L, n ? a->items + pos : NULL, n);
     if (!result) return false;
-    if (n) memcpy(result->items, a->items + pos, n * sizeof(Value));
-    result->len = n;
     *out = rn_obj(RN_ARRAY, result);
     return true;
 }

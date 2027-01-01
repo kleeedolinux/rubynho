@@ -37,9 +37,12 @@ runs outstanding finalizers.
 
 ## Reuse after an automatic full collection
 
-The state can retain dead inline array cells and short string cells with
-up to 31 bytes of original payload. Four size buckets handle strings.
-A cell must match the exact allocation size and is cleared before reuse.
+The state can retain dead array cells with no external buffer and strings
+with up to 31 bytes of original payload. Arrays have separate lists for
+each inline capacity from zero through eight. Four buckets handle strings.
+A cell must match the exact allocation size. Literals and array copies
+replace every element before linking a reused cell into the heap.
+Other allocations clear the cell before initialization.
 The lists together can retain at most 64 KiB or one thirty-second of the
 configured memory limit, whichever is smaller. Retained storage remains
 charged and is released under pressure, at an explicit full collection,

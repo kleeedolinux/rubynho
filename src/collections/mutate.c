@@ -41,10 +41,8 @@ static bool take_end(rn_State *L, Array *a, bool front,
     size_t start = front ? 0 : left;
     if (count && !rn_charge(L, front ? a->len : count)) return false;
     if (argc) {
-        Array *result = rn_array(L, count);
+        Array *result = rn_array_copy(L, count ? a->items + start : NULL, count);
         if (!result) return false;
-        if (count) memcpy(result->items, a->items + start, count * sizeof(Value));
-        result->len = count;
         *out = rn_obj(RN_ARRAY, result);
     } else {
         *out = count ? a->items[start] : rn_nil();
