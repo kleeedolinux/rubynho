@@ -57,6 +57,10 @@ void *rn_alloc_obj(rn_State *L, rn_Type type, size_t size)
     obj->type = (uint8_t)type;
     obj->next = L->objects;
     L->objects = obj;
+#ifdef RN_GC_STRESS
+    /* Exercise the ownership of temporaries at the earliest safe point. */
+    L->gc_threshold = 0;
+#endif
     return obj;
 }
 

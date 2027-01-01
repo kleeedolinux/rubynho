@@ -6,7 +6,11 @@
 #include <limits.h>
 #include <stdatomic.h>
 
+#ifndef RN_STACK_MAX
 #define RN_STACK_MAX 2048
+#endif
+_Static_assert(RN_STACK_MAX >= 128 && RN_STACK_MAX <= 65535,
+               "stack capacity must fit bytecode operands");
 #define RN_MAX_DEPTH 96
 #define RN_PARSE_DEPTH 128
 #define RN_SOURCE_MAX (4u*1024u*1024u)
@@ -59,12 +63,16 @@ struct Obj {
     uint8_t type;
     bool marked;
 };
-struct String { Obj obj; size_t len; uint64_t hash;
+struct String {
+    Obj obj;
+    size_t len;
+    uint64_t hash;
     String *storage;
     char *data;
     unsigned locks;
     bool frozen;
-    char bytes[]; };
+    char bytes[];
+};
 static inline bool rn_name_is(const String *s, const char *name) {
     return s && s->len==strlen(name) && memcmp(s->data,name,s->len)==0;
 }
@@ -125,7 +133,6 @@ struct rn_State {
     bool initializing, writing;
     Value pending_exception;
     size_t message_offset;
-    unsigned gc_paused;
 };
 
 /* Root: memory, GC, state, sandbox. NULL returned on error with L->status set.
@@ -215,7 +222,7 @@ String *rn_format(rn_State *L, Value v, bool inspect);
 
 /* Built-in dispatch: return true when handled. false with RN_OK = unhandled.
  * Object team orchestrates. All temporarily unrooted heap values must be
- * protected across VM calls via stack or L->gc_paused. */
+ * protected across VM calls by storing them on the stack. */
 #define RN_METHOD_ARGS rn_State *L, Value recv, String *name, int argc, const Value *argv, Value block, Value *out
 bool rn_numeric_method(RN_METHOD_ARGS);
 bool rn_string_method(RN_METHOD_ARGS);

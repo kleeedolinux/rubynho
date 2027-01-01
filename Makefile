@@ -38,8 +38,12 @@ compat: all
 	sh tests/compat/run.sh $(CLI) --strict
 bench: all
 	sh bench/run.sh $(CLI)
+SANFLAGS = -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
 sanitize:
-	$(MAKE) BUILD=build/sanitize CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all" LDFLAGS="-fsanitize=address,undefined" test
+	$(MAKE) BUILD=build/sanitize CFLAGS="$(SANFLAGS)" LDFLAGS="-fsanitize=address,undefined" test
+.PHONY: stress
+stress:
+	$(MAKE) BUILD=build/gc-stress CFLAGS="$(SANFLAGS) -DRN_GC_STRESS -DRN_NO_NATIVE_JIT" LDFLAGS="-fsanitize=address,undefined" test
 # This optional distribution target only needs Python at generation time.
 .PHONY: amalgamation
 amalgamation:
@@ -47,7 +51,7 @@ amalgamation:
 	$(CC) $(WARN) $(CFLAGS) -I$(BUILD)/dist -DRN_NO_NATIVE_JIT $(BUILD)/dist/rubynho.c examples/embed.c $(LDFLAGS) $(LDLIBS) -o $(BUILD)/dist/embed
 	$(BUILD)/dist/embed
 clean:
-	$(RM) -r $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/dist
+	$(RM) -r $(BUILD)/src $(BUILD)/tests $(BUILD)/cli $(BUILD)/examples $(BUILD)/sanitize $(BUILD)/gc-stress $(BUILD)/dist
 	$(RM) $(CLI) $(LIB) $(EMBED)
 .SECONDARY:
 -include $(OBJECTS:.o=.d) $(BUILD)/cli/main.d $(BUILD)/examples/embed.d $(addsuffix .d,$(TESTS))

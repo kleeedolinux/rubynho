@@ -62,5 +62,6 @@ benchmark branches 734997550000
 benchmark recursion 46368
 benchmark dispatch 750000
 benchmark arrays 79897432896
+benchmark gc 5000050000
 benchmark strings 588890
 printf '%s\n' '* Requested JIT backend was not entered during an untimed check.'

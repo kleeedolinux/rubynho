@@ -137,7 +137,7 @@ void rn_destroy_heap(rn_State *L)
 
 void rn_gc(rn_State *L)
 {
-    if (!L || L->gc_paused || L->writing || L->initializing) return;
+    if (!L || L->writing || L->initializing) return;
     gc_values(L, L->stack, L->top);
     for (Frame *f = L->frame; f; f = f->prev) {
         mark(L, f->fn);
@@ -190,5 +190,5 @@ void rn_gc(rn_State *L)
 
 void rn_safepoint(rn_State *L)
 {
-    if (L->stats.memory_used >= L->gc_threshold && !L->gc_paused) rn_gc(L);
+    if (L->stats.memory_used >= L->gc_threshold) rn_gc(L);
 }
