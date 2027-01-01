@@ -2,6 +2,7 @@
 #define RN_STRING_INTERNAL_H
 
 #include "internal.h"
+#include "hash.h"
 
 typedef struct {
     char *data;
@@ -65,6 +66,18 @@ bool rn_str_iter(RN_METHOD_ARGS);
 bool rn_str_convert(RN_METHOD_ARGS);
 bool rn_str_replace(RN_METHOD_ARGS);
 bool rn_str_ops(RN_METHOD_ARGS);
+/* A weak, unmetered lookup miss is valid until a method edit or GC.
+ * Check for a C override separately and retain the operator's stack slot. */
+static inline bool rn_builtin_concat(rn_State *L) {
+    size_t n = sizeof L->dispatch / sizeof *L->dispatch;
+    const DispatchEntry *entry = &L->dispatch[rn_string_hash_byte(RN_STRING_HASH_INIT, '+') % n];
+    return L->status == RN_OK && L->top < RN_STACK_MAX &&
+           L->depth < L->config.call_limit && !L->keyword_slot &&
+           entry->klass == L->classes[RN_STRING] && !entry->owner &&
+           rn_name_is(entry->name, "+") &&
+           (!L->natives->len || rn_table_get(L->natives, entry->name).type != RN_NATIVE);
+}
+bool rn_str_append_ascii(rn_State *L, String *s, const char *bytes, size_t count, Value *out);
 bool rn_str_concat(rn_State *L, const String *s, Value rhs, Value *out);
 bool rn_str_percent(RN_METHOD_ARGS);
 size_t rn_str_scan_digits(const char *s, size_t len, int base);

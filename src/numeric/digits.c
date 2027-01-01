@@ -86,19 +86,40 @@ static bool accumulate(rn_State *L, uint32_t *dst, size_t cap, const char *s,
     return true;
 }
 
+size_t num_decimal(char buf[NUM_DECIMAL_BYTES], int64_t n)
+{
+    uint64_t value = num_abs(n);
+    size_t start = NUM_DECIMAL_BYTES;
+    /* Keep division by a constant in decimal conversions. */
+    do {
+        buf[--start] = (char)('0' + value % 10);
+        value /= 10;
+    } while (value);
+    if (n < 0) buf[--start] = '-';
+    return start;
+}
+
 String *num_int_string(rn_State *L, int64_t n, int base)
 {
     if (!valid_base(L, base)) return NULL;
-    unsigned radix = (unsigned)base;
-    uint64_t value = num_abs(n);
     char buf[65];
-    size_t start = sizeof buf;
-    do {
-        buf[--start] = radix_digits[value % radix];
-        value /= radix;
-    } while (value);
-    if (n < 0) buf[--start] = '-';
-    return rn_string(L, buf + start, sizeof buf - start);
+    size_t start;
+    if (base == 10) {
+        size_t off = sizeof buf - NUM_DECIMAL_BYTES;
+        start = off + num_decimal(buf + off, n);
+    } else {
+        unsigned radix = (unsigned)base;
+        uint64_t value = num_abs(n);
+        start = sizeof buf;
+        do {
+            buf[--start] = radix_digits[value % radix];
+            value /= radix;
+        } while (value);
+        if (n < 0) buf[--start] = '-';
+    }
+    String *s = rn_string(L, buf + start, sizeof buf - start);
+    if (s) s->chars = UINT16_MAX;
+    return s;
 }
 
 static size_t unpack_digits(char *buf, size_t start, const uint32_t *src,

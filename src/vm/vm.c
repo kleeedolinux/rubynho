@@ -178,6 +178,23 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                     pc += 2;
                     continue;
                 }
+                /* Load both operands of expressions like a + b.to_s in
+                 * one dispatch. Root both before calling a fallback. */
+                if (pair[0].op == OP_GET_LOCAL && pair[1].op == OP_SEND &&
+                    !pair[0].flags && !pair[0].b && !pair[1].flags && !pair[1].b &&
+                    pair[0].a < fn->locals && pair[1].a < fn->const_count &&
+                    top <= RN_STACK_MAX - 2 && !L->keyword_slot && L->status == RN_OK &&
+                    L->stats.memory_used < L->gc_threshold &&
+                    vm_leaf_candidate(locals[pair[0].a], fn->constants[pair[1].a])) {
+                    if (!special_group(L, f, pair, 2, NULL, result)) return false;
+                    stack[top] = result;
+                    stack[top + 1] = locals[pair[0].a];
+                    L->top = top + 2;
+                    pc += 2;
+                    if (!vm_call_leaf(L, f, &pc, locals, fn->constants[pair[1].a].as.str))
+                        goto failed;
+                    continue;
+                }
                 if (result.type != RN_INTEGER || top > RN_STACK_MAX - 2 ||
                     !integer_pair(fn, locals, pc, &result)) goto push;
                 if (left >= 3 && !pair[2].flags && !pair[2].b) {
@@ -333,18 +350,8 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                     continue;
                 }
                 Value recv = stack[pos];
-                if (!ins.flags && !ins.b && key.type == RN_SYMBOL &&
-                    key.as.str && key.as.str->frozen &&
-                    (recv.type == RN_STRING || recv.type == RN_INTEGER ||
-                     recv.type == RN_ARRAY || recv.type == RN_HASH)) {
-                    if (!vm_builtin_leaf(L, recv, key.as.str, &result)) {
-                        if (L->status != RN_OK) goto failed;
-                        result = rn_nil();
-                        if (!rn_send(L, recv, key.as.str, 0, stack + top,
-                                     rn_nil(), &result)) goto failed;
-                    }
-                    stack[pos] = result;
-                    L->top = top;
+                if (!ins.flags && !ins.b && vm_leaf_candidate(recv, key)) {
+                    if (!vm_call_leaf(L, f, &pc, locals, key.as.str)) goto failed;
                     continue;
                 }
                 if ((!ins.flags || ins.b) && recv.type == RN_OBJECT && recv.as.instance &&

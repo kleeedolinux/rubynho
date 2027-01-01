@@ -1,20 +1,32 @@
 #include "str.h"
 
-bool rn_str_concat(rn_State *L, const String *s, Value rhs, Value *out) {
-    if (rhs.type != RN_STRING)
-        return rn_fail(L, RN_TYPE, "expected String for concatenation");
-    const String *t = rhs.as.str;
-    if (s->len > SIZE_MAX - t->len)
+static bool concat_bytes(rn_State *L, const String *s, const char *bytes, size_t count,
+                         Value *out) {
+    if (s->len > SIZE_MAX - count)
         return rn_fail(L, RN_RANGE, "string too long");
-    size_t len = s->len + t->len;
+    size_t len = s->len + count;
     if (!rn_charge(L, len)) return false;
     String *result = rn_string_new(L, len);
     if (!result) return false;
     memcpy(result->data, s->data, s->len);
-    memcpy(result->data + s->len, t->data, t->len);
-    result->hash = rn_string_hash_extend(s->hash, t->data, t->len);
-    if (s->chars == UINT16_MAX && t->chars == UINT16_MAX) result->chars = UINT16_MAX;
+    memcpy(result->data + s->len, bytes, count);
+    result->hash = rn_string_hash_extend(s->hash, bytes, count);
     *out = rn_obj(RN_STRING, result);
+    return true;
+}
+
+bool rn_str_append_ascii(rn_State *L, String *s, const char *bytes, size_t count, Value *out) {
+    if (!concat_bytes(L, s, bytes, count, out)) return false;
+    if (rn_str_ascii(s)) out->as.str->chars = UINT16_MAX;
+    return true;
+}
+
+bool rn_str_concat(rn_State *L, const String *s, Value rhs, Value *out) {
+    if (rhs.type != RN_STRING)
+        return rn_fail(L, RN_TYPE, "expected String for concatenation");
+    const String *t = rhs.as.str;
+    if (!concat_bytes(L, s, t->data, t->len, out)) return false;
+    if (s->chars == UINT16_MAX && t->chars == UINT16_MAX) out->as.str->chars = UINT16_MAX;
     return true;
 }
 

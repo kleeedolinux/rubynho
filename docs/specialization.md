@@ -1,4 +1,4 @@
-# Integer specialization in the interpreter
+# Bytecode specialization in the interpreter
 
 The interpreter combines short instruction sequences when it sees integer
 operands at runtime. This works from the first execution, including with
@@ -43,8 +43,8 @@ make
 build/rubynho --no-jit --stats bench/integers.rb
 ```
 
-The `specialized_ops` field in `rn_stats` and `--stats` counts the original
-instructions handled by this integer fast path after the initial local load.
+The `specialized_ops` field in `rn_stats` and `--stats` counts the additional
+instructions combined with the initial instruction in each group.
 A pair with its binary operation contributes two, a conditional jump raises
 the count to three, and a store plus discard raises it to four. These units
 are already included in `instructions`. JIT batches have separate counters.
@@ -94,6 +94,36 @@ found no Ruby override for the same receiver class and frozen symbol. The
 interpreter uses this path for small integer `to_s`, string size, byte size,
 emptiness and case conversion, plus array and hash size and emptiness.
 It checks the call-depth budget and preserves the normal character scan
-charges. A registered native function anywhere in the state disables this
-shortcut. Method edits and collection invalidate the cache. The ordinary
-send path handles blocks, keyword calls and overridden methods.
+charges. When the host has registered native functions, the VM checks the
+specific name before each shortcut. Method edits and collection invalidate
+the cache. The ordinary send path handles blocks, keyword calls and
+overridden methods.
+
+## Strings in loops
+
+Two combinations can avoid a temporary allocation after both operations
+have warmed up. A cache miss, an override or a potential collection between
+the two instructions sends execution through the ordinary operations.
+
+| Expression | Work performed |
+| --- | --- |
+| `prefix + n.to_s` or `"id:#{n}"` | For a String prefix and a signed 64-bit Integer, emit decimal digits into a 20-byte local buffer. Allocate a fresh mutable String and extend the prefix hash with those digits. |
+| `name.upcase.length` | For ASCII, the case conversion preserves byte and character counts. The VM returns the count directly. This also works for `downcase` and the queries `size` and `bytesize` when both lookups are cached. |
+
+The first combination still charges for every byte in the result. The
+second charges twice for the conversion and once more for a character
+count. As usual, `bytesize` needs no character scan. Each combination
+counts one extra specialized instruction. Non-ASCII case conversion follows
+the normal mapping rules, including expansions such as `"ß".upcase`.
+
+When two local loads precede a simple send, the VM can group the second
+load and the send with the first load. It reserves both original stack
+slots and roots both values before any fallback call. A built-in result
+can also go directly into a local, including a checked integer update
+such as `sum += name.length`. Pending collector work, arithmetic overflow
+and short budgets leave these steps to ordinary dispatch.
+
+Run `build/rubynho --no-jit --stats bench/strings.rb` to inspect the counts.
+[The tests](../tests/string/chains.c) compare cold and warm dispatch at every
+budget cutoff, with distinct source lines for each instruction. They also
+exercise Ruby and native overrides, Unicode expansion and decimal boundaries.

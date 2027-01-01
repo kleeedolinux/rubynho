@@ -21,6 +21,10 @@ static inline double num_double(Value v) {
 }
 bool num_double_int(rn_State *L, double x, Value *out);
 int num_cmp(Value a, Value b);
+/* A sign and 19 digits suffice even for INT64_MIN. The text ends at
+ * buf + NUM_DECIMAL_BYTES, without a trailing NUL. */
+enum { NUM_DECIMAL_BYTES = 20 };
+size_t num_decimal(char buf[NUM_DECIMAL_BYTES], int64_t n);
 String *num_int_string(rn_State *L, int64_t n, int base);
 bool num_big_ops(rn_State *L, Op op, Value a, Value b, Value *out);
 bool num_big_div(rn_State *L, Op op, Value a, Value b, Value *out);
