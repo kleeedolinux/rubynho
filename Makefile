@@ -41,6 +41,11 @@ compat: all
 	sh tests/compat/run.sh $(CLI) --strict
 bench: all
 	sh bench/run.sh $(CLI)
+.PHONY: watchdog
+watchdog: $(LIB) tests/watchdog.c
+	@mkdir -p $(BUILD)/tests
+	$(CC) $(INCLUDES) $(CPPFLAGS) $(CFLAGS) $(WARN) -pthread tests/watchdog.c $(LIB) $(LDFLAGS) $(LDLIBS) -o $(BUILD)/tests/watchdog
+	$(BUILD)/tests/watchdog
 .PHONY: tiny
 tiny:
 	$(MAKE) BUILD=build/tiny CFLAGS="-Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256" all example

@@ -56,6 +56,12 @@ state. Synchronize the watchdog with teardown. All other operations require
 exclusive access to that state. Do not reenter the state from the output
 writer. Callback code must return normally.
 
+On a POSIX host, `make watchdog` tests cancellation from a separate thread
+during an active script. It checks that a Ruby rescue cannot swallow the
+interrupt, that the next call stays cancelled until the host clears the
+flag, and that the state can then run a new program. Only this test host
+needs pthreads.
+
 The execution budget does not count CPU cycles. Parsing, allocation, garbage
 collection and C library operations have variable cost. A native trace can
 finish a bounded batch before observing cancellation. Host callbacks can
