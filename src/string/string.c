@@ -125,6 +125,7 @@ bool rn_string_method(RN_METHOD_ARGS) {
         TRY_PART(rn_str_convert);
 #undef TRY_PART
         if (rn_name_is(name, "%")) return rn_str_percent(L, recv, name, argc, argv, block, out);
+        if (rn_name_is(name, "upto")) return rn_str_upto(L, recv, name, argc, argv, block, out);
         if (rn_name_is(name, "split")) return iterate(rn_str_split, L, recv, name, argc, argv, block, out);
         return iterate(rn_str_iter, L, recv, name, argc, argv, block, out);
     }

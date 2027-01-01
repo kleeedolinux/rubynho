@@ -60,6 +60,7 @@ bool rn_str_case(RN_METHOD_ARGS);
 bool rn_str_search(RN_METHOD_ARGS);
 bool rn_str_split(RN_METHOD_ARGS);
 bool rn_str_emit(rn_State *L, Array *a, Value block, Value item);
+bool rn_str_upto(RN_METHOD_ARGS);
 bool rn_str_iter(RN_METHOD_ARGS);
 bool rn_str_convert(RN_METHOD_ARGS);
 bool rn_str_replace(RN_METHOD_ARGS);

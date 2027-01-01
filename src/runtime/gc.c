@@ -70,6 +70,7 @@ static void gc_trace(rn_State *L, Obj *o)
             visit(L, e->source);
             visit(L, e->stride);
             visit(L, e->parameter);
+            mark(L, e->walk);
         }
         break;
     }

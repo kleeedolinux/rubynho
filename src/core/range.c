@@ -1,4 +1,4 @@
-#include "core.h"
+#include "sequence.h"
 #include "numeric/num.h"
 
 /* 2 is unordered. Incompatible types do not belong to a range. */
@@ -159,6 +159,53 @@ static bool range_extrema(rn_State *L, const Range *r, bool min, bool max, Value
     return true;
 }
 
+/* The successor order may differ from lexical order ("9".."12").
+ * Keep just the requested suffix when walking forward for last(n). */
+static bool range_string_items(rn_State *L, const Range *r, bool last,
+                               uint64_t count, const Value *needle, Value *out)
+{
+    bool found = false;
+    if (needle) {
+        if (r->end.type == RN_NIL)
+            return rn_fail(L, RN_TYPE, "cannot determine inclusion in an endless range");
+        if (needle->type != r->start.type) { *out = rn_bool(false); return true; }
+    }
+    Array *a = needle ? NULL : rn_array(L, 0);
+    if (!needle) {
+        if (!a || !rn_push(L, rn_obj(RN_ARRAY, a))) return false;
+        if (!count) { *out = rn_obj(RN_ARRAY, a); return true; }
+    }
+    Array *walk = rn_str_walk(L, r);
+    if (!walk || !rn_push(L, rn_obj(RN_ARRAY, walk))) return false;
+    size_t pos = 0;
+    Value item;
+    while (rn_str_advance(L, r, walk, &item)) {
+        if (needle) {
+            if (!range_compare(L, *needle, item)) { found = true; break; }
+            if (L->status != RN_OK) return false;
+        } else if (a->len < count) {
+            if (!rn_array_push(L, a, item)) return false;
+            if (!last && a->len == count) break;
+        } else {
+            if (!rn_array_set(L, a, (int64_t)pos, item)) return false;
+            if (++pos == a->len) pos = 0;
+        }
+        rn_safepoint(L);
+    }
+    if (L->status != RN_OK) return false;
+    if (pos) {
+        if (!rn_charge(L, a->len)) return false;
+        Array *ordered = rn_array(L, a->len);
+        if (!ordered) return false;
+        memcpy(ordered->items, a->items + pos, (a->len - pos) * sizeof(Value));
+        memcpy(ordered->items + a->len - pos, a->items, pos * sizeof(Value));
+        ordered->len = a->len;
+        a = ordered;
+    }
+    *out = needle ? rn_bool(found) : rn_obj(RN_ARRAY, a);
+    return true;
+}
+
 /* Compute the first requested index directly, even for huge ranges.
  * Integer operations can promote to a BigInt at either boundary. */
 static bool range_slice(rn_State *L, const Range *r, bool last, Value count, Value *out)
@@ -166,7 +213,9 @@ static bool range_slice(rn_State *L, const Range *r, bool last, Value count, Val
     if (count.type != RN_INTEGER) return rn_fail(L, RN_TYPE, "expected an Integer count");
     if (count.as.i < 0) return rn_fail(L, RN_ARGUMENT, "negative array size");
     if (r->start.type == RN_STRING && r->end.type == RN_STRING &&
-        r->start.as.str->len == 1 && r->end.as.str->len == 1) {
+        r->start.as.str->len == 1 && r->end.as.str->len == 1 &&
+        (unsigned char)r->start.as.str->data[0] < 128 &&
+        (unsigned char)r->end.as.str->data[0] < 128) {
         int start = (unsigned char)r->start.as.str->data[0];
         int end = (unsigned char)r->end.as.str->data[0] + !r->exclusive;
         int size = end > start ? end - start : 0;
@@ -182,6 +231,12 @@ static bool range_slice(rn_State *L, const Range *r, bool last, Value count, Val
         }
         *out = rn_obj(RN_ARRAY, a);
         return true;
+    }
+    if (rn_isstr(r->start)) {
+        size_t top = L->top;
+        bool ok = range_string_items(L, r, last, (uint64_t)count.as.i, NULL, out);
+        L->top = top;
+        return ok;
     }
     if ((r->start.type != RN_NIL && !num_is_int(r->start)) ||
         (r->end.type != RN_NIL && !num_is_int(r->end)))
@@ -248,12 +303,14 @@ bool rn_core_range(RN_METHOD_ARGS)
                   (r->start.type == RN_NIL || before_end(L, r->start, s));
         } else if (cover && x.type == RN_RANGE_VALUE) {
             yes = contains_range(L, r, x.as.range);
+        } else if (member && rn_isstr(r->start)) {
+            size_t top = L->top;
+            bool ok = range_string_items(L, r, false, 0, &x, out);
+            L->top = top;
+            return ok;
         } else {
             yes = (r->start.type == RN_NIL || range_compare(L, r->start, x) <= 0)
                   && before_end(L, x, r);
-            if (member && yes && x.type == RN_STRING && r->start.type == RN_STRING &&
-                r->end.type == RN_STRING && r->start.as.str->len == 1 && r->end.as.str->len == 1)
-                yes = x.as.str->len == 1;
         }
         *out = rn_bool(yes);
     } else if (rn_name_is(name, "bsearch")) {

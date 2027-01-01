@@ -90,12 +90,13 @@ static inline bool rn_array_embedded(const Array *a) {
 }
 typedef struct { Value key, value; uint64_t hash; } Entry;
 struct Hash { Obj obj; size_t len, cap; Entry *entries; uint32_t *slots; Array *defaults; };
-struct Range { Obj obj; Value start, end; bool exclusive; };
+struct Range { Obj obj; Value start, end; bool exclusive, upto; };
 struct Class { Obj obj; String *name; Class *super, *origin, *outer; Hash *methods, *singleton, *constants, *ivars, *classvars; bool module, included; };
 struct Instance { Obj obj; Class *klass; Hash *ivars, *singleton; uint32_t shape; };
 typedef struct {
     Instance instance;
     Value source, stride, parameter;
+    Array *walk; /* Private state of external String/Symbol iteration. */
     size_t index;
     uint8_t method;
 } Enumerator;

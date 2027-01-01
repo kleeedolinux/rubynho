@@ -2,17 +2,35 @@
 #include "numeric/num.h"
 #include <float.h>
 
+bool rn_seq_prepare(rn_State *L, Cursor *c)
+{
+    if (c->receiver.type != RN_RANGE_VALUE || c->walk) return true;
+    const Range *r = c->receiver.as.range;
+    if (!rn_isstr(r->start)) return true;
+    c->walk = rn_str_walk(L, r);
+    if (!c->walk) return false;
+    if (c->reverse) {
+        if (r->end.type == RN_NIL) return rn_fail(L, RN_RANGE, "cannot reverse an endless range");
+        Array *all = rn_array(L, 0);
+        if (!all) return false;
+        Value item;
+        while (rn_str_advance(L, r, c->walk, &item))
+            if (!rn_array_push(L, all, item)) return false;
+        if (L->status != RN_OK) return false;
+        c->walk->items[WALK_WINDOW] = rn_obj(RN_ARRAY, all);
+    }
+    return true;
+}
+
 static bool advance_range(rn_State *L, Cursor *c, Value *item)
 {
     const Range *r = c->receiver.as.range;
-    if (r->start.type == RN_STRING && r->end.type == RN_STRING &&
-        r->start.as.str->len == 1 && r->end.as.str->len == 1) {
-        int a = (unsigned char)r->start.as.str->data[0];
-        int z = (unsigned char)r->end.as.str->data[0] - (int)r->exclusive;
-        if (a > z || c->index > (size_t)(z - a)) return false;
-        char byte = (char)(c->reverse ? z - (int)c->index : a + (int)c->index);
-        *item = rn_str(L, &byte, 1);
-        return L->status == RN_OK;
+    if (c->walk) {
+        if (!c->reverse) return rn_str_advance(L, r, c->walk, item);
+        Array *all = c->walk->items[WALK_WINDOW].as.array;
+        if (c->index >= all->len) return false;
+        *item = all->items[all->len - c->index - 1];
+        return true;
     }
     if (c->stride.type != RN_NIL) {
         if (c->reverse) return rn_fail(L, RN_RANGE, "cannot reverse a stepped range");
@@ -111,11 +129,22 @@ bool rn_seq_advance(rn_State *L, Cursor *c, Value *item)
     }
     Value value;
     if (!seq_raw(L, &raw, &value)) return false;
-    Array *a = rn_array(L, indexed ? 2 : 1);
+    /* A string successor cannot be sought by ordinal. Keep the overlap
+     * outside the yielded array so block edits cannot resize the cursor. */
+    bool rolling = c->mode == CONS && c->walk;
+    Value overlap = rolling ? c->walk->items[WALK_WINDOW] : rn_nil();
+    Array *a = overlap.type == RN_ARRAY
+             ? rn_array_copy(L, overlap.as.array->items, overlap.as.array->len)
+             : rn_array(L, indexed ? 2 : 1);
     if (!a || !rn_array_push(L, a, value)) return false;
     while (a->len < width && seq_raw(L, &raw, &value))
         if (!rn_array_push(L, a, value)) return false;
     if (L->status != RN_OK || (c->mode == CONS && a->len < width)) return false;
+    if (rolling && width > 1) {
+        if (!rn_charge(L, width)) return false;
+        Array *tail = rn_array_copy(L, a->items + 1, a->len - 1);
+        if (!tail || !rn_array_set(L, c->walk, WALK_WINDOW, rn_obj(RN_ARRAY, tail))) return false;
+    }
     if (indexed) {
         Value index;
         if (!rn_binary(L, OP_ADD, c->parameter, rn_int((int64_t)c->index), &index) ||
@@ -218,13 +247,33 @@ bool rn_seq_method(RN_METHOD_ARGS, Cursor c)
     }
     if (rewind) {
         e->index = 0;
+        rn_gc_preserve(L, rn_obj(RN_ARRAY, e->walk));
+        e->walk = NULL;
         *out = recv;
         return true;
     }
     c.index = e->index;
+    c.walk = e->walk;
+    if (!rn_seq_prepare(L, &c)) return false;
+    if (c.walk) {
+        if (e->walk != c.walk) {
+            rn_gc_preserve(L, rn_obj(RN_ARRAY, e->walk));
+            e->walk = c.walk;
+        }
+        Value peek = c.walk->items[WALK_PEEK];
+        if (peek.type != RN_NIL) {
+            *out = peek;
+            if (next) {
+                ++e->index;
+                return rn_array_set(L, c.walk, WALK_PEEK, rn_nil());
+            }
+            return true;
+        }
+    }
     Value item;
     if (!rn_seq_advance(L, &c, &item)) return L->status == RN_OK && exhausted(L);
     if (next) e->index = c.index;
+    else if (c.walk && !rn_array_set(L, c.walk, WALK_PEEK, item)) return false;
     *out = item;
     return true;
 }

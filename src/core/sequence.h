@@ -11,11 +11,18 @@ typedef enum {
 
 typedef struct {
     Value receiver, stride, offset, parameter;
+    Array *walk;
     Action op, mode;
     size_t index;
     bool reverse, with_index;
 } Cursor;
 
+/* One traced array per active string cursor, independent of range length.
+ * Internal iteration roots it on the stack, external iteration on its owner. */
+enum { WALK_NEXT, WALK_END, WALK_STOP, WALK_WINDOW, WALK_PEEK, WALK_COUNT };
+Array *rn_str_walk(rn_State *L, const Range *range);
+bool rn_str_advance(rn_State *L, const Range *range, Array *walk, Value *item);
+bool rn_seq_prepare(rn_State *L, Cursor *c);
 bool rn_seq_advance(rn_State *L, Cursor *c, Value *item);
 bool rn_seq_new(rn_State *L, Value source, Value stride, Action mode, Value *out);
 bool rn_seq_method(RN_METHOD_ARGS, Cursor c);

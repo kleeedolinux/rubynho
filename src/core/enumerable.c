@@ -83,6 +83,12 @@ static bool append_all(rn_State *L, Array *a, Value v)
     return true;
 }
 
+static bool start_cursor(rn_State *L, Cursor *c)
+{
+    if (c->receiver.type != RN_RANGE_VALUE) return true;
+    return rn_seq_prepare(L, c) && (!c->walk || rn_push(L, rn_obj(RN_ARRAY, c->walk)));
+}
+
 static bool extrema(rn_State *L, Cursor c, int argc, Value block, Value *out)
 {
     bool by = c.op == MIN_BY || c.op == MAX_BY || c.op == MINMAX_BY;
@@ -90,6 +96,7 @@ static bool extrema(rn_State *L, Cursor c, int argc, Value block, Value *out)
     if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
     if (by && block.type == RN_NIL)
         return rn_fail(L, RN_RUNTIME, "enumeration requires a block");
+    if (!start_cursor(L, &c)) return false;
     Value *item = L->stack + L->top;
     for (int i = 0; i < 6; ++i) if (!rn_push(L, rn_nil())) return false;
     Value *key = item + 1, *results = item + 2, *keys = item + 4;
@@ -148,6 +155,7 @@ static bool run(rn_State *L, Cursor c, int argc, const Value *argv, Value block,
         op != SUM && op != TO_A && op != TALLY &&
         op != TAKE && op != DROP)
         return rn_fail(L, RN_RUNTIME, "enumeration requires a block");
+    if ((op != TAKE || arg.as.i) && !start_cursor(L, &c)) return false;
 
     Value initial = rn_nil();
     if (hash_filter || op == GROUP_BY || op == TALLY) {
@@ -167,7 +175,10 @@ static bool run(rn_State *L, Cursor c, int argc, const Value *argv, Value block,
     else if (seeded || op == WITH_OBJECT) initial = arg;
     else if (pattern) initial = rn_bool(op == ALL || op == NONE);
     else if (op == EACH || op == EACH_INDEX || op == EACH_KEY || op == EACH_VALUE ||
-             op == REVERSE || op == WITH_INDEX) initial = c.receiver;
+             op == REVERSE || op == WITH_INDEX) {
+        initial = c.receiver;
+        if (c.walk && c.receiver.as.range->upto) initial = c.receiver.as.range->start;
+    }
     if (L->status != RN_OK) return false;
 
     Value *acc = L->stack + L->top;
@@ -175,6 +186,7 @@ static bool run(rn_State *L, Cursor c, int argc, const Value *argv, Value block,
     Value *item = acc + 1, *test = acc + 2;
     bool dropping = op == DROP_WHILE;
     while ((op != TAKE || acc->as.array->len < (uint64_t)arg.as.i) && rn_seq_advance(L, &c, item)) {
+        if (c.walk && L->stats.memory_used >= L->gc_threshold) rn_safepoint(L);
         *test = *item;
         Value index = rn_int((int64_t)(c.reverse ? c.index : c.index - 1));
         if (op == REDUCE) {
@@ -258,12 +270,14 @@ bool rn_core_enumerable(RN_METHOD_ARGS)
         c.receiver = e->source;
         c.stride = e->stride;
         c.mode = (Action)e->method;
+        c.reverse = c.mode == REVERSE;
         c.parameter = e->parameter;
         if (rn_seq_method(L, recv, name, argc, argv, block, out, c)) return true;
         if (L->status != RN_OK) return false;
         if (rn_name_is(name, "first")) {
             if (!argc) {
                 *out = rn_nil();
+                if (!rn_seq_prepare(L, &c)) return false;
                 if (!rn_seq_advance(L, &c, out)) *out = rn_nil();
                 return L->status == RN_OK;
             }
@@ -303,7 +317,8 @@ bool rn_core_enumerable(RN_METHOD_ARGS)
         c.op = EACH;
     } else if (!enumerator && c.op == WITH_INDEX) c.mode = EACH;
     if (!argc && block.type == RN_NIL &&
-        ((c.op <= RINDEX && c.op != WITH_OBJECT && c.op != RINDEX &&
+        ((c.op == REVERSE && c.receiver.type == RN_RANGE_VALUE && rn_isstr(c.receiver.as.range->start)) ||
+         (c.op <= RINDEX && c.op != WITH_OBJECT && c.op != RINDEX &&
           c.op != RFIND && c.op != REVERSE && c.op != WITH_INDEX) ||
          c.op == MIN_BY || c.op == MAX_BY || c.op == MINMAX_BY ||
          c.op == TAKE_WHILE || c.op == DROP_WHILE)) {
@@ -315,13 +330,14 @@ bool rn_core_enumerable(RN_METHOD_ARGS)
         *out = recv;
         return true;
     }
-    c.reverse = c.op == RFIND || c.op == RINDEX || c.op == REVERSE;
+    c.reverse = c.reverse || c.op == RFIND || c.op == RINDEX || c.op == REVERSE;
     if (c.reverse) {
         if (c.receiver.type == RN_ARRAY) c.index = c.receiver.as.array->len;
         if (c.receiver.type == RN_HASH) c.index = c.receiver.as.hash->len;
     }
     size_t top = L->top;
     bool ok = run(L, c, argc, argv, block, out);
+    if (ok && enumerator && (window || c.op == REVERSE)) *out = recv;
     L->top = top;
     return ok;
 }
