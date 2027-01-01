@@ -2,7 +2,7 @@
 
 /* Link forward jumps through their unused target until the end of the
  * expression. Long elsif chains and comma lists need no recursion. */
-static void resolve_jumps(Parser *p, uint32_t head, uint16_t break_mark) {
+void rn_p_resolve_jumps(Parser *p, uint32_t head, uint16_t break_mark) {
     Function *fn = p->scope->fn;
     size_t bound = fn->count;
     while (!p->failed && head != UINT32_MAX) {
@@ -31,7 +31,7 @@ static void otherwise(Parser *p, uint32_t exits) {
     if (rn_p_match(p, TK_ELSE)) rn_p_body(p);
     else rn_p_emit(p, OP_NIL, 0, 0);
     rn_p_expect(p, TK_END);
-    resolve_jumps(p, exits, 0);
+    rn_p_resolve_jumps(p, exits, 0);
 }
 
 static void conditional(Parser *p, bool unless) {
@@ -48,176 +48,6 @@ static void conditional(Parser *p, bool unless) {
     otherwise(p, exits);
 }
 
-typedef struct {
-    uint32_t start, bindings;
-} Pattern;
-
-static void pattern(Parser *p, Pattern *ctx);
-
-static void bind_pattern(Parser *p, Pattern *ctx, Token var) {
-    uint32_t slot;
-    uint16_t depth;
-    if (!rn_p_assign_local(p, var, &slot, &depth)) return;
-    if (var.len && var.start[0] != '_') {
-        for (uint32_t i = ctx->start; i < rn_p_pc(p); ++i) {
-            Insn ins = p->scope->fn->code[i];
-            if (ins.op == OP_SET_LOCAL && ins.a == slot && ins.b == depth) {
-                rn_p_syntax(p, "duplicate pattern variable");
-                return;
-            }
-        }
-        ++ctx->bindings;
-    }
-    rn_p_emit(p, OP_SET_LOCAL, slot, depth);
-}
-
-/* Each pattern leaves the candidate in place, with a boolean above it.
- * A failed child discards its candidate before jumping to the common miss. */
-static void container_pattern(Parser *p, Pattern *ctx, TokenKind close) {
-    /* TK_EOF here means a hash pattern written without braces. */
-    bool hash = close != TK_RBRACKET;
-    bool braced = close != TK_EOF;
-    rn_p_emit(p, OP_DUP, 0, 0);
-    rn_p_emit(p, OP_GET_CONST, rn_p_name_const(p, rn_p_spelling(hash ? "Hash" : "Array")), 0);
-    rn_p_emit(p, OP_SWAP, 0, 0);
-    rn_p_emit(p, OP_CASE_EQ, 0, 0);
-    uint32_t failed = rn_p_jump(p, OP_JUMP_FALSE);
-
-    rn_p_skip_nl(p);
-    uint32_t size = 0, compare = 0, count = 0;
-    if (!hash || (braced && p->cur.kind == close)) {
-        rn_p_emit(p, OP_DUP, 0, 0);
-        rn_p_send_name(p, "length", 0);
-        size = rn_p_emit(p, OP_CONST, 0, 0);
-        compare = rn_p_emit(p, OP_EQ, 0, 0);
-        failed = rn_p_emit(p, OP_JUMP_FALSE, failed, 0);
-    }
-    while (!p->failed && p->cur.kind != close) {
-        Token key = p->cur;
-        uint32_t index;
-        if (hash) {
-            rn_p_expect(p, TK_IDENT);
-            rn_p_expect(p, TK_COLON);
-            if (braced) rn_p_skip_nl(p);
-            index = rn_p_name_const(p, key);
-            rn_p_emit(p, OP_DUP, 0, 0);
-            rn_p_emit(p, OP_CONST, index, 0);
-            rn_p_send_name(p, "key?", 1);
-            failed = rn_p_emit(p, OP_JUMP_FALSE, failed, 0);
-        } else {
-            if (rn_p_match(p, TK_STAR)) {
-                if (!p->failed) p->scope->fn->code[compare].op = OP_GE;
-                if (rn_p_match(p, TK_IDENT)) {
-                    Token rest = p->prev;
-                    rn_p_emit(p, OP_DUP, 0, 0);
-                    rn_p_emit(p, OP_CONST, rn_p_constant(p, rn_int(count)), 0);
-                    rn_p_emit(p, OP_NIL, 0, 0);
-                    rn_p_emit(p, OP_RANGE, 0, 0);
-                    rn_p_send_name(p, "[]", 1);
-                    bind_pattern(p, ctx, rest);
-                    rn_p_emit(p, OP_POP, 0, 0);
-                }
-                rn_p_skip_nl(p);
-                break;
-            }
-            index = rn_p_constant(p, rn_int(count));
-        }
-        rn_p_emit(p, OP_DUP, 0, 0);
-        rn_p_emit(p, OP_CONST, index, 0);
-        rn_p_send_name(p, "[]", 1);
-        TokenKind next = p->cur.kind;
-        bool omitted = next == close || next == TK_COMMA ||
-            (!braced && (next == TK_NL || next == TK_SEMI || next == TK_THEN ||
-                         rn_p_terminator(next)));
-        if (hash && omitted) {
-            bind_pattern(p, ctx, key);
-            rn_p_emit(p, OP_POP, 0, 0);
-        } else {
-            pattern(p, ctx);
-            rn_p_emit(p, OP_SWAP, 0, 0);
-            rn_p_emit(p, OP_POP, 0, 0);
-            failed = rn_p_emit(p, OP_JUMP_FALSE, failed, 0);
-        }
-        ++count;
-        if (braced) rn_p_skip_nl(p);
-        if (!rn_p_match(p, TK_COMMA)) break;
-        rn_p_skip_nl(p);
-        if (!p->failed && !hash && p->cur.kind == close)
-            p->scope->fn->code[compare].op = OP_GE;
-    }
-    if (braced) rn_p_expect(p, close);
-    if (size) rn_p_patch_to(p, size, rn_p_constant(p, rn_int(count)));
-    rn_p_emit(p, OP_TRUE, 0, 0);
-    uint32_t done = rn_p_jump(p, OP_JUMP);
-    resolve_jumps(p, failed, 0);
-    rn_p_emit(p, OP_FALSE, 0, 0);
-    rn_p_patch(p, done);
-}
-
-static void pattern_atom(Parser *p, Pattern *ctx) {
-    if (rn_p_match(p, TK_LBRACKET)) container_pattern(p, ctx, TK_RBRACKET);
-    else if (rn_p_match(p, TK_LBRACE)) container_pattern(p, ctx, TK_RBRACE);
-    else if (p->cur.kind == TK_IDENT && rn_p_starts_label(p)) container_pattern(p, ctx, TK_EOF);
-    else if (rn_p_match(p, TK_IDENT)) {
-        bind_pattern(p, ctx, p->prev);
-        rn_p_emit(p, OP_TRUE, 0, 0);
-    } else {
-        rn_p_emit(p, OP_DUP, 0, 0);
-        if (rn_p_match(p, TK_CARET)) {
-            Token pin = p->cur;
-            uint32_t slot;
-            uint16_t depth;
-            if (pin.kind == TK_LPAREN) rn_p_expr(p, PREC_CALL + 1);
-            else {
-                rn_p_expect(p, TK_IDENT);
-                if (!rn_p_resolve_local(p, pin, &slot, &depth)) rn_p_syntax(p, "unknown pinned variable");
-                else rn_p_emit(p, OP_GET_LOCAL, slot, depth);
-            }
-        } else {
-            /* In patterns | separates alternatives, even between numbers. */
-            rn_p_expr(p, PREC_SHIFT);
-            if (rn_p_match(p, TK_DOT2) || rn_p_match(p, TK_DOT3)) {
-                bool exclusive = p->prev.kind == TK_DOT3;
-                TokenKind next = p->cur.kind;
-                if (rn_p_terminator(next) || next == TK_THEN || next == TK_SEMI ||
-                    next == TK_NL || next == TK_RBRACKET || next == TK_COMMA ||
-                    next == TK_IF || next == TK_UNLESS || next == TK_PIPE)
-                    rn_p_emit(p, OP_NIL, 0, 0);
-                else rn_p_expr(p, PREC_SHIFT);
-                rn_p_emit(p, OP_RANGE, exclusive, 0);
-            }
-        }
-        rn_p_emit(p, OP_SWAP, 0, 0);
-        rn_p_emit(p, OP_CASE_EQ, 0, 0);
-    }
-}
-
-static void pattern(Parser *p, Pattern *ctx) {
-    if (!rn_p_enter(p)) return;
-    uint32_t matched = UINT32_MAX;
-    uint32_t bindings = ctx->bindings;
-    pattern_atom(p, ctx);
-    while (rn_p_match(p, TK_PIPE)) {
-        rn_p_emit(p, OP_DUP, 0, 0);
-        matched = rn_p_emit(p, OP_JUMP_TRUE, matched, 0);
-        rn_p_emit(p, OP_POP, 0, 0);
-        rn_p_skip_nl(p);
-        pattern_atom(p, ctx);
-        if (ctx->bindings != bindings) rn_p_syntax(p, "variable binding in alternative pattern");
-    }
-    resolve_jumps(p, matched, 0);
-    if (rn_p_match(p, TK_ASSOC)) {
-        rn_p_emit(p, OP_DUP, 0, 0);
-        uint32_t miss = rn_p_jump(p, OP_JUMP_FALSE);
-        rn_p_expect(p, TK_IDENT);
-        rn_p_emit(p, OP_SWAP, 0, 0);
-        if (!p->failed) bind_pattern(p, ctx, p->prev);
-        rn_p_emit(p, OP_SWAP, 0, 0);
-        rn_p_patch(p, miss);
-    }
-    rn_p_leave(p);
-}
-
 static void no_match(Parser *p) {
     rn_p_emit(p, OP_SELF, 0, 0);
     rn_p_emit(p, OP_GET_CONST, rn_p_name_const(p, rn_p_spelling("NoMatchingPatternError")), 0);
@@ -226,7 +56,7 @@ static void no_match(Parser *p) {
 
 void rn_p_match_pattern(Parser *p, bool required) {
     rn_p_skip_nl(p);
-    pattern(p, &(Pattern){ .start = rn_p_pc(p) });
+    rn_p_pattern(p);
     rn_p_emit(p, OP_SWAP, 0, 0);
     rn_p_emit(p, OP_POP, 0, 0);
     if (required) {
@@ -242,7 +72,7 @@ static void pattern_clauses(Parser *p) {
     uint32_t exits = UINT32_MAX;
     while (rn_p_match(p, TK_IN)) {
         rn_p_skip_nl(p);
-        pattern(p, &(Pattern){ .start = rn_p_pc(p) });
+        rn_p_pattern(p);
         uint32_t miss = rn_p_jump(p, OP_JUMP_FALSE);
         if (rn_p_match(p, TK_IF) || rn_p_match(p, TK_UNLESS)) {
             bool invert = p->prev.kind == TK_UNLESS;
@@ -254,13 +84,13 @@ static void pattern_clauses(Parser *p) {
         rn_p_emit(p, OP_POP, 0, 0);
         rn_p_body(p);
         exits = rn_p_emit(p, OP_JUMP, exits, 0);
-        resolve_jumps(p, miss, 0);
+        rn_p_resolve_jumps(p, miss, 0);
     }
     rn_p_emit(p, OP_POP, 0, 0);
     if (rn_p_match(p, TK_ELSE)) rn_p_body(p);
     else no_match(p);
     rn_p_expect(p, TK_END);
-    resolve_jumps(p, exits, 0);
+    rn_p_resolve_jumps(p, exits, 0);
 }
 
 static void case_expr(Parser *p) {
@@ -295,7 +125,7 @@ static void case_expr(Parser *p) {
         }
         then_separator(p);
         uint32_t miss = rn_p_jump(p, OP_JUMP_FALSE);
-        resolve_jumps(p, matches, 0);
+        rn_p_resolve_jumps(p, matches, 0);
         if (selector) rn_p_emit(p, OP_POP, 0, 0);
         rn_p_body(p);
         exits = rn_p_emit(p, OP_JUMP, exits, 0);
@@ -329,7 +159,7 @@ static void while_expr(Parser *p, bool until) {
     rn_p_emit(p, OP_JUMP, loop.condition, 0);
     rn_p_patch(p, exit);
     rn_p_emit(p, OP_NIL, 0, 0);
-    resolve_jumps(p, loop.breaks, loop.mark);
+    rn_p_resolve_jumps(p, loop.breaks, loop.mark);
     /* A transfer from a nested expression can leave unfinished operands
      * on the stack. Save its entry depth once, before the loop header.
      * Loops with no such transfers pay no extra cost. */

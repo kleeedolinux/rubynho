@@ -99,6 +99,8 @@ int rn_p_precedence(TokenKind kind);
 Op rn_p_binary_op(TokenKind kind);
 void rn_p_infix(Parser *p, Token op);
 void rn_p_unary(Parser *p, Token op);
+void rn_p_pattern(Parser *p);
+void rn_p_resolve_jumps(Parser *p, uint32_t head, uint16_t break_mark);
 void rn_p_match_pattern(Parser *p, bool required);
 void rn_p_control(Parser *p, Token keyword);
 bool rn_p_method_name(TokenKind kind);

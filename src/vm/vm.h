@@ -16,6 +16,7 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out);
 /* Handlers check their own constants/stack and replace operands with result.
  * Return false to divert to rescue or unwind. */
 bool rn_vm_variable(rn_State *L, Frame *f, Insn insn);
+bool rn_vm_deconstruct(rn_State *L, Frame *f, Insn insn);
 bool rn_vm_literal(rn_State *L, Frame *f, Insn insn);
 bool rn_vm_call(rn_State *L, Frame *f, Insn insn, int argc, const Value *argv);
 

@@ -262,6 +262,9 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
             if (handlers.count) rn_vm_unwind_jump(&handlers, pc);
             continue;
         }
+        case OP_DECONSTRUCT:
+            if (!rn_vm_deconstruct(L, f, ins)) goto failed;
+            continue;
         case OP_ARRAY: case OP_HASH: case OP_RANGE:
             if (!rn_vm_literal(L, f, ins)) goto failed;
             continue;

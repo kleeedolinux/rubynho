@@ -61,6 +61,14 @@ static bool verify_encoding(rn_State *L, const VerifyScope *s, uint32_t pc, unsi
         }
         return a < s->fn->locals && !s->marks[a].begin;
     case OP_MARK_STACK: return plain && a < fn->locals;
+    case OP_DECONSTRUCT:
+        if (!name || flags > RN_PATTERN_KEYS || (flags != RN_PATTERN_KEYS && b) ||
+            b > fn->const_count - a - 1 ||
+            !rn_name_is(k.as.str, flags ? "deconstruct_keys" : "deconstruct") ||
+            !rn_charge(L, b)) return false;
+        for (size_t i = 1; i <= b; ++i)
+            if (fn->constants[a + i].type != RN_SYMBOL) return false;
+        return true;
     case OP_GET_CONST: return name && ((!flags && b <= 1) || (flags == 2 && !b));
     case OP_GET_GLOBAL: case OP_GET_SCOPED_CONST:
         return name && !b && (flags == 0 || flags == 2);
@@ -239,6 +247,7 @@ static bool verify_flow(VerifyScope *s) {
         case OP_DUP: need = 1; give = 2; break;
         case OP_DUP_N: need = op.a; give = need * 2; break;
         case OP_SWAP: need = give = 2; break;
+        case OP_DECONSTRUCT:
         case OP_NEG: case OP_NOT: case OP_BNOT: case OP_GET_SCOPED_CONST:
         case OP_SET_GLOBAL: case OP_SET_IVAR: case OP_SET_CONST: case OP_SET_LOCAL:
         case OP_RETURN: case OP_NEXT: case OP_BREAK: need = 1; break;

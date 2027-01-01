@@ -1,0 +1,47 @@
+#include "vm.h"
+
+/* The compiler tests respond_to? first, then requests exactly the named
+ * keys or all keys (nil) when an exact match or rest binding needs them.
+ * Never share the argument array with another call or with the program. */
+bool rn_vm_deconstruct(rn_State *L, Frame *f, Insn ins)
+{
+    Function *fn = f->fn;
+    if (L->top <= f->base || L->top > RN_STACK_MAX || !fn->constants ||
+        ins.a >= fn->const_count || ins.b > fn->const_count - ins.a - 1 ||
+        ins.flags > RN_PATTERN_KEYS || (ins.b && ins.flags != RN_PATTERN_KEYS))
+        return rn_vm_bad(L);
+    Value key = fn->constants[ins.a];
+    bool hash = ins.flags != RN_PATTERN_ARRAY;
+    if (key.type != RN_SYMBOL || !key.as.str ||
+        !rn_name_is(key.as.str, hash ? "deconstruct_keys" : "deconstruct"))
+        return rn_vm_bad(L);
+
+    size_t top = L->top;
+    Value result = rn_nil(), receiver = L->stack[top - 1];
+    if (hash) {
+        Value argument = rn_nil();
+        if (ins.flags == RN_PATTERN_KEYS) {
+            if (!rn_charge(L, ins.b)) return false;
+            Array *keys = rn_array(L, ins.b);
+            if (!keys) return false;
+            for (size_t i = 1; i <= ins.b; ++i) {
+                Value field = fn->constants[ins.a + i];
+                if (field.type != RN_SYMBOL || !field.as.str) return rn_vm_bad(L);
+                keys->items[keys->len++] = field;
+            }
+            argument = rn_obj(RN_ARRAY, keys);
+        }
+        if (!rn_push(L, argument)) return false;
+    }
+    const Value *saved = L->keyword_slot;
+    L->keyword_slot = NULL;
+    bool ok = rn_send(L, receiver, key.as.str, hash, L->stack + top, rn_nil(), &result);
+    L->keyword_slot = saved;
+    L->top = top;
+    if (!ok) return false;
+    if (result.type != (hash ? RN_HASH : RN_ARRAY) || !result.as.obj)
+        return rn_fail(L, RN_TYPE, hash ? "deconstruct_keys must return Hash"
+                                        : "deconstruct must return Array");
+    L->stack[top - 1] = result;
+    return true;
+}
