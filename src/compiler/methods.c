@@ -80,6 +80,7 @@ static void keyword_param(Parser *p, TokenKind close) {
     Token arg = p->cur;
     uint32_t slot = p->scope->fn->locals;
     if (!rn_p_bind_parameter(p, true, close)) return;
+    p->scope->locals[slot].kind = LOCAL_KEYWORD;
     rn_p_expect(p, TK_COLON);
     if (close == TK_RPAREN) rn_p_skip_nl(p);
     uint32_t key = rn_p_name_const(p, arg);
@@ -130,13 +131,15 @@ bool rn_p_parameter_item(Parser *p, TokenKind close, bool *keywords, bool *rest_
     *keywords = true;
     if (rn_p_match(p, TK_POW)) {
         *rest_keywords = true;
+        uint32_t slot = p->scope->fn->locals;
         if (p->cur.kind == TK_IDENT) {
-            uint32_t slot = p->scope->fn->locals;
             if (!rn_p_bind_parameter(p, true, close)) return false;
-            set_param(p, slot);
         } else {
-            set_param(p, rn_p_declare_local(p, rn_p_spelling("<kwrest>")));
+            rn_p_declare_local(p, rn_p_spelling("<kwrest>"));
+            if (p->failed) return false;
         }
+        p->scope->locals[slot].kind = LOCAL_KWREST;
+        set_param(p, slot);
     } else keyword_param(p, close);
     return !p->failed;
 }

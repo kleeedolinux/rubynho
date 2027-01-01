@@ -122,11 +122,11 @@ uint32_t rn_p_declare_local(Parser *p, Token name) {
         return 0;
     }
     if (s->fn->locals == s->capacity) {
-        Token *names = emit_grow(p, s->locals, &s->capacity, sizeof(*names));
+        Local *names = emit_grow(p, s->locals, &s->capacity, sizeof(*names));
         if (!names) return 0;
         s->locals = names;
     }
-    s->locals[s->fn->locals] = name;
+    s->locals[s->fn->locals] = rn_p_local(name);
     return s->fn->locals++;
 }
 
@@ -154,20 +154,20 @@ static bool implicit(Parser *p, Token name, uint32_t *slot, uint16_t *depth) {
         }
         for (Scope *outer = s->parent; outer && captures(outer); outer = outer->parent) {
             if (outer->auto_params && outer->fn->arity &&
-                !rn_p_named(outer->locals[0], "it")) {
+                !rn_p_named(rn_p_local_name(outer->locals[0]), "it")) {
                 rn_p_syntax(p, "numbered parameter already used in an outer block");
                 return false;
             }
             outer->inner_numbered = true;
         }
     }
-    if (s->fn->arity && rn_p_named(s->locals[0], "it") != it) {
+    if (s->fn->arity && rn_p_named(rn_p_local_name(s->locals[0]), "it") != it) {
         rn_p_syntax(p, "cannot combine implicit it and numbered parameters");
         return false;
     }
     *slot = it ? 0 : (uint32_t)(name.start[1] - '1');
     *depth = 0;
-    s->locals[*slot] = name;
+    s->locals[*slot] = rn_p_local(name);
     if (*slot >= s->fn->arity) s->fn->arity = *slot + 1;
     return true;
 }
@@ -180,7 +180,7 @@ bool rn_p_lookup_local(Parser *p, Token name, uint32_t *slot, uint16_t *depth) {
          * parameters are lexically visible to nested blocks. */
         uint32_t first = level && s->auto_params ? 9 : 0;
         for (uint32_t i = s->fn->locals; i > first; --i) {
-            Token other = s->locals[i-1];
+            Local other = s->locals[i-1];
             if (other.len == name.len && !memcmp(other.start, name.start, name.len)) {
                 *slot = i - 1;
                 *depth = level;

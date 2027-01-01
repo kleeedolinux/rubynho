@@ -255,6 +255,46 @@ void rn_p_postfix(Parser *p, Token op) {
     if (op.kind == TK_SAFE_NAV) rn_p_patch(p, skip);
 }
 
+/* Ruby's bare super forwards the current values of parameter locals,
+ * including defaults and edits to **rest. Rebuild the private keyword
+ * slot only at a forwarding site. A nested block uses its lexical method. */
+static void super_keywords(Parser *p) {
+    Scope *scope = p->scope;
+    uint16_t depth = 0;
+    while (scope && (scope->kind == S_BLOCK || scope->kind == S_LAMBDA)) {
+        scope = scope->parent;
+        ++depth;
+    }
+    if (!scope || !scope->fn->keywords || p->failed) return;
+    uint32_t slot = scope->fn->arity;
+    uint32_t limit = scope->fn->locals;
+    bool built = false;
+    for (uint32_t i = slot + 1; i < limit; i++) {
+        if (scope->locals[i].kind != LOCAL_KWREST) continue;
+        rn_p_emit(p, OP_HASH, 0, 0);
+        rn_p_emit(p, OP_GET_LOCAL, i, depth);
+        rn_p_send_name(p, "merge!", 1);
+        built = true;
+        break;
+    }
+    uint32_t count = 0;
+    for (uint32_t i = slot + 1; i < limit && !p->failed; i++) {
+        if (scope->locals[i].kind != LOCAL_KEYWORD) continue;
+        Token key = rn_p_local_name(scope->locals[i]);
+        rn_p_emit(p, OP_CONST, rn_p_name_const(p, key), 0);
+        rn_p_emit(p, OP_GET_LOCAL, i, depth);
+        ++count;
+    }
+    if (count) {
+        rn_p_emit(p, OP_HASH, count, 0);
+        if (built) rn_p_send_name(p, "merge!", 1);
+    }
+    if (count || built) {
+        rn_p_emit(p, OP_SET_LOCAL, slot, depth);
+        rn_p_emit(p, OP_POP, 0, 0);
+    }
+}
+
 void rn_p_parse_yield_super(Parser *p, Token keyword) {
     Arguments args = arguments(p, TK_EOF);
     if (keyword.kind == TK_YIELD) {
@@ -262,6 +302,7 @@ void rn_p_parse_yield_super(Parser *p, Token keyword) {
         dispatch(p, OP_YIELD, args.count, 0, args);
     } else {
         literal_block(p, &args, S_BLOCK);
+        if (!args.explicit_args) super_keywords(p);
         dispatch(p, OP_SUPER, args.count, !args.explicit_args, args);
     }
 }

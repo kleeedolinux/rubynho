@@ -272,3 +272,43 @@ end
 puts pair({k: 2})[:k]
 #=> missing positional
 #=> 2
+
+# case extended kw-super-edited
+class BaseRate
+  def quote(**fields)
+    puts fields[:price], fields[:fee], fields.length
+  end
+end
+class LocalRate < BaseRate
+  def quote(price: 4, **extras)
+    price += 1
+    extras[:fee] = 2
+    super
+  end
+end
+LocalRate.new.quote()
+LocalRate.new.quote(price: 10, tax: 3)
+#=> 5
+#=> 2
+#=> 2
+#=> 11
+#=> 2
+#=> 3
+
+# case extended kw-super-block
+class LabelBase
+  def label(x:)
+    yield x
+  end
+end
+class LabelChild < LabelBase
+  def label(x: 3)
+    2.times do |i|
+      x += i
+      super
+    end
+  end
+end
+LabelChild.new.label { |n| puts n }
+#=> 3
+#=> 4

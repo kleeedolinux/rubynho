@@ -69,7 +69,7 @@ static void caught_body(Parser *p, uint32_t start, uint32_t slot, bool modifier)
     uint32_t retry = s->retry_pc;
     s->in_rescue = true;
     s->retry_pc = start;
-    s->locals[slot] = rn_p_spelling("<exception>");
+    s->locals[slot] = rn_p_local(rn_p_spelling("<exception>"));
     rn_p_emit(p, OP_SET_LOCAL, slot, 0);
     rn_p_emit(p, OP_POP, 0, 0);
     if (modifier) {
@@ -78,7 +78,7 @@ static void caught_body(Parser *p, uint32_t start, uint32_t slot, bool modifier)
     } else {
         rn_p_body(p);
     }
-    s->locals[slot] = rn_p_spelling("<inactive>");
+    s->locals[slot] = rn_p_local(rn_p_spelling("<inactive>"));
     s->in_rescue = outer;
     s->retry_pc = retry;
 }
@@ -206,9 +206,9 @@ static void ensure_body(Parser *p, uint32_t start) {
     /* retry may target a nested rescue, never one outside ensure. */
     bool outer = p->scope->in_rescue;
     p->scope->in_rescue = false;
-    p->scope->locals[slot] = rn_p_spelling("<exception>");
+    p->scope->locals[slot] = rn_p_local(rn_p_spelling("<exception>"));
     rn_p_body(p);
-    p->scope->locals[slot] = rn_p_spelling("<inactive>");
+    p->scope->locals[slot] = rn_p_local(rn_p_spelling("<inactive>"));
     p->scope->in_rescue = outer;
     rn_p_emit(p, OP_POP, 0, 0);
     for (size_t i = EXIT_COUNT; i > 0; --i) {

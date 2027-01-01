@@ -8,7 +8,8 @@ static bool forward_super(rn_State *L, Frame *f, int argc, const Value *argv,
 {
     if (argc < 0 || !argv || (unsigned)argc != f->fn->arity ||
         (f->fn->keywords && f->fn->arity >= f->fn->locals)) return rn_vm_bad(L);
-    bool keywords = f->fn->keywords && argv[argc].type == RN_HASH;
+    bool keywords = f->fn->keywords && argv[argc].type == RN_HASH &&
+                    argv[argc].as.hash && argv[argc].as.hash->len;
     if (keywords && argc == INT_MAX) return rn_vm_bad(L);
     if (!f->fn->has_rest) {
         if (keywords) L->keyword_slot = &argv[argc];

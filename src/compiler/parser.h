@@ -15,11 +15,27 @@ typedef struct Loop {
     uint16_t mark;
     struct Loop *parent;
 } Loop;
+/* Local lookups need only the spelling. Keep keyword metadata here so
+ * bare super can reload current parameter values without runtime tables. */
+typedef struct {
+    const char *start;
+    size_t len;
+    enum { LOCAL_NORMAL, LOCAL_KEYWORD, LOCAL_KWREST } kind;
+} Local;
+
+static inline Local rn_p_local(Token name) {
+    return (Local){name.start, name.len, LOCAL_NORMAL};
+}
+
+static inline Token rn_p_local_name(Local local) {
+    return (Token){.kind = TK_IDENT, .start = local.start, .len = local.len};
+}
+
 typedef struct Scope {
     struct Scope *parent;
     Function *fn;
     ScopeKind kind;
-    Token *locals;
+    Local *locals;
     size_t capacity;
     Loop *loop;
     bool auto_params, inner_numbered;

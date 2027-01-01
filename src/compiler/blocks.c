@@ -34,7 +34,7 @@ bool rn_p_bind_parameter(Parser *p, bool local, TokenKind close) {
             return false;
         }
         for (uint32_t i = 0; i < fn->locals; ++i) {
-            Token other = scope->locals[i];
+            Local other = scope->locals[i];
             if (arg.len != other.len || memcmp(arg.start, other.start, arg.len)) continue;
             if (arg.start[0] != '_') {
                 rn_p_syntax(p, "duplicate argument name");
