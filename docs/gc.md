@@ -35,7 +35,7 @@ Use `rn_gc(L)` between levels to finish any partial cycle and perform a
 fresh full collection. Closing a state always releases both heap lists and
 runs outstanding finalizers.
 
-## Reuse after an automatic full collection
+## Reuse across frames
 
 The state can retain dead array cells with no external buffer and strings
 with up to 31 bytes of original payload. Arrays have separate lists for
@@ -44,16 +44,28 @@ A cell must match the exact allocation size. Literals and array copies
 replace every element before linking a reused cell into the heap.
 Other allocations clear the cell before initialization.
 The lists together can retain at most 64 KiB or one thirty-second of the
-configured memory limit, whichever is smaller. Retained storage remains
-charged and is released under pressure, at an explicit full collection,
-at the start of an incremental cycle or on shutdown. An incremental
-sweep releases dead cells directly. Userdata never enters these lists.
+configured memory limit, whichever is smaller. The collector also trims
+them to leave room within the next growth allowance. Retained storage
+remains charged to the state. Userdata never enters these lists.
+
+With a positive `gc_step`, swept cells are available immediately. For example,
+a two-element array created mid-sweep can reuse a cell reclaimed by the last
+step. The collector accounts for reuse between steps and releases unmatched
+cells one at a time during the next mark. Near the memory limit, an allocation
+can also release cells synchronously until it fits or the lists are empty.
+Larger requests can therefore still cause longer pauses.
+
+With `gc_step = 0`, automatic full collections keep cells until the next
+collection or memory pressure. Calling `rn_gcstep` on this configuration
+releases existing lists at the start and frees dead cells directly during
+sweep. In either configuration, `rn_gc` and `rn_close` release all spare cells.
 
 ## What a step covers
 
 One unit snapshots the roots, traces one small object, visits up to 16
-values or eight hash entries in a larger object, changes phase, or sweeps
-one object. The root snapshot includes the stack, live frames, state
+values or eight hash entries in a larger object, changes phase, sweeps
+one object or releases one excess cell in incremental mode. The root
+snapshot includes the stack, live frames, state
 tables, pending exception and unwind values. A partially scanned array or
 hash can grow between steps. Its cursor is an index into the current
 storage, with the scan length fixed when that object was first visited.
@@ -76,6 +88,8 @@ expensive host jobs separately.
 
 ```sh
 make bench-pauses
+make bench-literals
+build/bench/literals --incremental
 build/rubynho --stats --gc-step 32 bench/gc.rb
 ```
 
@@ -84,4 +98,6 @@ build/rubynho --stats --gc-step 32 bench/gc.rb
 collection work is excluded. The cumulative `collections` count includes
 all completed cycles. The [pause benchmark](../bench/pauses.c) times
 individual host calls with a monotonic clock and reports both the longest
-call and total collector time for each mode.
+call and total collector time for each mode. The [literal benchmark](../bench/literals.c)
+reports new cells, peak bytes and collection counts over one million arrays.
+Use `--incremental` to repeat it with 32 units per automatic step.

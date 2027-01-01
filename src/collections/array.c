@@ -46,7 +46,7 @@ Array *rn_array_copy(rn_State *L, const Value *values, size_t count)
         Obj *cell = L->spare_arrays[count];
         size_t bytes = count * sizeof(Value);
         if (cell && cell->size == sizeof(Array) + bytes) {
-            L->spare_arrays[count] = cell->next;
+            take_spare(L, &L->spare_arrays[count]);
             Array *a = (Array *)cell;
             a->len = a->cap = count;
             a->items = count ? a->initial : NULL;

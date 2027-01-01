@@ -4,14 +4,15 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 enum { COUNT = 1000000, TRIALS = 21 };
 typedef struct { double ms; size_t allocations, peak; uint64_t collections; } Sample;
 
-static Sample measure(bool mixed)
+static Sample measure(bool mixed, const rn_Config *config)
 {
-    rn_State *L = rn_open();
+    rn_State *L = rn_newstate(config);
     if (!L) exit(EXIT_FAILURE);
     size_t idle = rn_stats(L).memory_used;
     Frame frame = {0};
@@ -34,6 +35,8 @@ static Sample measure(bool mixed)
     clock_t end = clock();
     if (start == (clock_t)-1 || end == (clock_t)-1 || end < start) exit(EXIT_FAILURE);
     rn_Stats stats = rn_stats(L);
+    if (config->gc_step && (!stats.gc_steps || stats.gc_max_step > config->gc_step))
+        exit(EXIT_FAILURE);
     rn_gc(L);
     if (rn_stats(L).memory_used != idle) exit(EXIT_FAILURE);
     rn_close(L);
@@ -47,15 +50,22 @@ static int compare(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    rn_Config config = rn_default_config();
+    if (argc == 2 && !strcmp(argv[1], "--incremental")) config.gc_step = 32;
+    else if (argc != 1) {
+        fputs("usage: literals [--incremental]\n", stderr);
+        return EXIT_FAILURE;
+    }
     Sample rows[2][TRIALS];
     for (int i = 0; i < TRIALS; ++i) {
         int first = i % 2;
-        rows[first][i] = measure(first != 0);
-        rows[1 - first][i] = measure(!first);
+        rows[first][i] = measure(first != 0, &config);
+        rows[1 - first][i] = measure(!first, &config);
     }
-    printf("Median CPU trial of %d alternating pairs, %d array literals each\n", TRIALS, COUNT);
+    printf("Median CPU trial of %d alternating pairs, %d array literals each, gc_step=%zu\n",
+           TRIALS, COUNT, config.gc_step);
     for (int mode = 0; mode < 2; ++mode) {
         qsort(rows[mode], TRIALS, sizeof(Sample), compare);
         Sample s = rows[mode][TRIALS / 2];

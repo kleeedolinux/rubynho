@@ -6,8 +6,9 @@
  * unsuccessful growth leaves the caller's old allocation intact. */
 bool rn_reserve(rn_State *L, size_t bytes)
 {
-    if (bytes > L->config.memory_limit - L->stats.memory_used)
-        rn_release_spares(L);
+    size_t room = L->config.memory_limit - L->stats.memory_used;
+    if (bytes > room && L->spare_bytes)
+        rn_trim_spares(L, L->config.gc_step ? bytes - room : SIZE_MAX);
     if (bytes > L->config.memory_limit - L->stats.memory_used && L->shapes)
         rn_shapes_free(L);
     if (bytes > L->config.memory_limit - L->stats.memory_used)
@@ -56,8 +57,7 @@ void *rn_alloc_obj(rn_State *L, rn_Type type, size_t size)
     if (slot && *slot && (*slot)->size == size) {
         /* Retained cells are already charged. Reset the entire cell,
          * including any flags, storage pointers and inline bytes. */
-        obj = *slot;
-        *slot = obj->next;
+        obj = take_spare(L, slot);
         memset(obj, 0, size);
     } else {
         if (!rn_reserve(L, size)) return NULL;

@@ -154,8 +154,11 @@ native code pages. Weak method cache entries are flushed before marking.
 
 Automatic collection runs at safe points. The next threshold depends on
 the live allocation count in bytes and remaining quota. To reduce allocator
-traffic, a full automatic collection can retain storage from small arrays
-and short strings until the next collection. The shared cache is limited
+traffic, an automatic full collection or a sweep in a state configured
+with a positive `gc_step` can retain small arrays and short strings.
+Configured incremental states release one unused cell per unit while
+marking the next cycle. Under quota pressure, an allocation can release
+multiple cells to make room. The shared cache is limited
 to 64 KiB, one thirty-second of the memory quota and a fraction of the
 next growth allowance, whichever is smallest. The VM counts all retained
 bytes against the quota. It clears each cell or overwrites all elements

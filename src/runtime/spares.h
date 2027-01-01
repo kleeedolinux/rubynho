@@ -21,6 +21,16 @@ static inline Obj **spare_slot(rn_State *L, rn_Type type, size_t size)
     return NULL;
 }
 
+/* During an incremental sweep cells can be consumed before the cycle
+ * finishes. Account for this without walking all lists at the last step. */
+static inline Obj *take_spare(rn_State *L, Obj **slot)
+{
+    Obj *cell = *slot;
+    *slot = cell->next;
+    L->spare_bytes -= cell->size;
+    return cell;
+}
+
 /* New objects allocated during marking survive this cycle. Sweep uses a
  * detached list, so allocations during sweep already belong to the next. */
 static inline void link_cell(rn_State *L, Obj *obj, rn_Type type, size_t size)

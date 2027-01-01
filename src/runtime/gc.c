@@ -130,7 +130,7 @@ static void destroy(rn_State *L, Obj *o)
     rn_resize(L, o, o->size, 0);
 }
 
-static void trim_spares(rn_State *L, size_t bytes)
+void rn_trim_spares(rn_State *L, size_t bytes)
 {
     size_t strings = sizeof L->spare_strings / sizeof L->spare_strings[0];
     size_t arrays = sizeof L->spare_arrays / sizeof L->spare_arrays[0];
@@ -140,22 +140,16 @@ static void trim_spares(rn_State *L, size_t bytes)
         --i;
         Obj **slot = i < strings ? &L->spare_strings[i] : &L->spare_arrays[i - strings];
         while (*slot && bytes) {
-            Obj *cell = *slot;
-            *slot = cell->next;
+            Obj *cell = take_spare(L, slot);
             bytes -= bytes < cell->size ? bytes : cell->size;
             rn_resize(L, cell, cell->size, 0);
         }
     }
 }
 
-void rn_release_spares(rn_State *L)
-{
-    trim_spares(L, SIZE_MAX);
-}
-
 void rn_destroy_heap(rn_State *L)
 {
-    rn_release_spares(L);
+    rn_trim_spares(L, SIZE_MAX);
     while (L->gc_pending) {
         Obj *dead = L->gc_pending;
         L->gc_pending = dead->next;
@@ -196,12 +190,34 @@ static void mark_roots(rn_State *L)
     visit(L, L->unwind_value);
 }
 
-static void gc_finish(rn_State *L, size_t retained)
+/* Inline arrays and short strings share one allowance. String backing
+ * objects are traced and swept independently. */
+static size_t spare_allowance(const rn_State *L)
 {
-    L->stats.collections++;
+    size_t allowance = L->config.memory_limit / 32;
+    return allowance < 65536 ? allowance : 65536;
+}
+
+static void reclaim(rn_State *L, Obj *o, size_t allowance)
+{
+    if (allowance > L->spare_bytes && o->size <= allowance - L->spare_bytes) {
+        Obj **slot = spare_slot(L, o->type, o->size);
+        if (slot && (!*slot || (*slot)->size == o->size) &&
+            (o->type != RN_ARRAY || !((Array *)o)->items || rn_array_embedded((Array *)o))) {
+            o->next = *slot;
+            *slot = o;
+            L->spare_bytes += o->size;
+            return;
+        }
+    }
+    destroy(L, o);
+}
+
+static bool gc_finish(rn_State *L)
+{
     /* Double the live heap while small, then use smaller proportional
      * growth. Keep a gap near the quota to avoid rescanning on every op. */
-    size_t used = L->stats.memory_used - retained;
+    size_t used = L->stats.memory_used - L->spare_bytes;
     size_t room = L->config.memory_limit - used;
     size_t growth = used < 262144 ? used : used / 2;
     if (growth > room / 2) growth = room / 2;
@@ -209,15 +225,25 @@ static void gc_finish(rn_State *L, size_t retained)
     /* Keep headroom for unrelated allocations without immediately
      * triggering another collection on a full list of spare cells. */
     size_t limit = growth - growth / 32;
-    if (retained > limit) trim_spares(L, retained - limit);
+    if (L->spare_bytes > limit) {
+        /* In incremental mode every release of an excess cell costs a
+         * unit. Allocations between steps can change the available room. */
+        if (L->gc_phase == RN_GC_SWEEP) {
+            rn_trim_spares(L, 1);
+            return false;
+        }
+        rn_trim_spares(L, L->spare_bytes - limit);
+    }
+    L->stats.collections++;
     L->gc_threshold = used + growth;
     if (!room) L->gc_threshold = SIZE_MAX;
+    return true;
 }
 
 static void collect_heap(rn_State *L, bool automatic)
 {
     /* Unmatched cells consume quota but should not trigger early cycles. */
-    rn_release_spares(L);
+    rn_trim_spares(L, SIZE_MAX);
     if (automatic && L->stats.memory_used < L->gc_threshold) return;
     mark_roots(L);
     while (L->gray) {
@@ -225,12 +251,7 @@ static void collect_heap(rn_State *L, bool automatic)
         L->gray = o->gray;
         gc_trace(L, o);
     }
-    /* Automatic full collections keep a bounded supply of inline array
-     * and short string cells until the next cycle. Both share one budget.
-     * String backing objects are traced and swept independently. */
-    size_t retained = 0;
-    size_t allowance = automatic ? L->config.memory_limit / 32 : 0;
-    if (allowance > 65536) allowance = 65536;
+    size_t allowance = automatic ? spare_allowance(L) : 0;
     Obj **link = &L->objects;
     while (*link) {
         Obj *o = *link;
@@ -239,17 +260,10 @@ static void collect_heap(rn_State *L, bool automatic)
             link = &o->next;
         } else {
             *link = o->next;
-            Obj **slot = spare_slot(L, o->type, o->size);
-            if (slot && o->size <= allowance - retained &&
-                (!*slot || (*slot)->size == o->size) &&
-                (o->type != RN_ARRAY || !((Array *)o)->items || rn_array_embedded((Array *)o))) {
-                o->next = *slot;
-                *slot = o;
-                retained += o->size;
-            } else destroy(L, o);
+            reclaim(L, o, allowance);
         }
     }
-    gc_finish(L, retained);
+    gc_finish(L);
 }
 
 void rn_gc_keep(rn_State *L, Obj *obj)
@@ -316,12 +330,18 @@ static bool trace_part(rn_State *L, Obj *o)
 static void gc_unit(rn_State *L)
 {
     if (L->gc_phase == RN_GC_IDLE) {
-        rn_release_spares(L);
+        if (!L->config.gc_step) rn_trim_spares(L, SIZE_MAX);
         mark_roots(L);
         L->gc_phase = RN_GC_MARK;
         return;
     }
     if (L->gc_phase == RN_GC_MARK) {
+        /* Age out unmatched cells from the previous cycle. Never drain
+         * a whole cache in the root snapshot of an incremental state. */
+        if (L->spare_bytes) {
+            rn_trim_spares(L, 1);
+            return;
+        }
         if (!L->gc_scan && L->gray) {
             L->gc_scan = L->gray;
             L->gray = L->gray->gray;
@@ -347,12 +367,10 @@ static void gc_unit(rn_State *L)
             o->marked = o->scanned = false;
             o->next = L->objects;
             L->objects = o;
-        } else destroy(L, o);
+        } else reclaim(L, o, L->config.gc_step ? spare_allowance(L) : 0);
+        return;
     }
-    if (!L->gc_pending) {
-        L->gc_phase = RN_GC_IDLE;
-        gc_finish(L, 0);
-    }
+    if (gc_finish(L)) L->gc_phase = RN_GC_IDLE;
 }
 
 bool rn_gcstep(rn_State *L, size_t work)

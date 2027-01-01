@@ -156,6 +156,7 @@ struct rn_State {
     Obj *objects, *gray, *spare_arrays[RN_ARRAY_INLINE + 1];
     Obj *spare_strings[4];
     enum { RN_GC_IDLE, RN_GC_MARK, RN_GC_SWEEP } gc_phase;
+    uint32_t spare_bytes; /* Part of memory_used, bounded by 64 KiB. */
     Obj *gc_scan, *gc_pending;
     size_t gc_threshold, gc_index, gc_end;
     Hash *globals, *constants, *natives, *registry;
@@ -188,7 +189,7 @@ bool rn_verify_bytecode(rn_State *L, const Function *fn);
 bool rn_fail(rn_State *L, rn_Status status, const char *fmt, ...);
 bool rn_reserve(rn_State *L, size_t bytes);
 void rn_release(rn_State *L, size_t bytes);
-void rn_release_spares(rn_State *L);
+void rn_trim_spares(rn_State *L, size_t bytes);
 void *rn_resize(rn_State *L, void *ptr, size_t old_size, size_t new_size);
 void *rn_alloc_obj(rn_State *L, rn_Type type, size_t size);
 String *rn_string_new(rn_State *L, size_t len);
