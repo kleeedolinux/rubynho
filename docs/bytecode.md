@@ -100,3 +100,18 @@ functions and the root class reference. Machine code, process pointers,
 dispatch caches, live closures, globals and registered C functions stay
 in their original state. Register required native methods in the target
 state before execution. Rebuild images when the format version changes.
+
+## Pattern instructions added in 0.4.0
+
+The version 1 instruction set now includes `OP_DECONSTRUCT` and
+`OP_PATTERN_KEY`. The former names the deconstruction method in operand A.
+An ordered key hint occupies the next B symbol constants. Flags select
+an array, a complete hash, or a hash with a key hint. The verifier checks
+the method, mode, argument count, pool bounds and each key type. Each
+execution gets a fresh hint array.
+
+`OP_PATTERN_KEY` names the required key in A and records the distance
+from the condition to the original candidate in B. The verifier checks
+the available operand height and the VM checks the current hash before
+creating a missing-key exception. Older loaders reject unknown opcodes.
+Regenerate artifacts for the build embedded in your application.

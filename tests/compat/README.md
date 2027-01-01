@@ -46,3 +46,17 @@ prices = [2, 3, 5]
 puts prices.sum
 #=> 10
 ```
+
+## Generated pattern comparisons
+
+With Python 3 and an installed CRuby 4 interpreter, run the following from
+the project root after building Rubynho.
+
+```sh
+RUBY4=/path/to/ruby python3 tests/compat/patterns.py build/rubynho
+```
+
+A fixed seed generates 2,000 array, range, alternative and hash pattern
+expressions. Each batch runs through Ruby 4, the interpreter and the
+native-enabled VM with one-unit incremental GC steps. These cases compare
+boolean results. The regular fixtures also check bindings and exceptions.
