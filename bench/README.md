@@ -49,6 +49,64 @@ output are identical. Each column reports the median elapsed milliseconds
 for one build, including process startup. This mode only compares the two
 Rubynho builds. To alternate between mruby and Rubynho use `PAIR_MRUBY`.
 
+## Rubynho 0.5.0 and mruby 3.4.0
+
+These measurements used Apple Clang 21 on macOS arm64. We compared the
+0.5.0 runtime (`a9e3351`, `-O3`, default portable JIT) with upstream mruby
+3.4.0 (`a309524`, default `rake` build). Each script ran once per engine
+to warm up and then in 21 alternating pairs. The runner checks every
+result. Times are median milliseconds per process, including startup.
+
+```sh
+PAIR_MRUBY=/path/to/mruby REPEATS=21 make bench
+```
+
+| Script | mruby (ms) | Rubynho (ms) |
+| --- | ---: | ---: |
+| startup | 17.95 | 18.20 |
+| integers | 198.05 | 21.57 |
+| branches | 296.95 | 39.60 |
+| recursion | 25.37 | 32.47 |
+| dispatch | 46.69 | 15.51 |
+| arrays | 83.35 | 18.53 |
+| gc | 25.17 | 33.00 |
+| strings | 46.60 | 103.51 |
+| polymorphic | 65.80 | 87.58 |
+| fields | 80.40 | 27.00 |
+| division | 229.31 | 76.56 |
+
+The default JIT entered four portable batches on each of `dispatch`
+and `fields`. Each loop completed 249,999 inlined calls after one cold
+call. The `polymorphic` loop changes receivers on every iteration, so it
+remained in the interpreter with 249,998 inlined calls. mruby finished
+that loop sooner. The allocation workload includes arithmetic and indexing.
+See [the pause benchmark](#scheduling-and-pauses) for collector calls.
+
+### Paired measurements for 0.5.0
+
+A second run compared Rubynho 0.4.1 (`ac49378`) with 0.5.0 using
+`BASELINE=/path/to/0.4.1/rubynho REPEATS=21 make bench`. Host load
+varied substantially between runs. Compare the two columns within
+each row. The absolute times from separate runs are not interchangeable.
+
+| Script | 0.4.1 (ms) | 0.5.0 (ms) |
+| --- | ---: | ---: |
+| startup | 14.33 | 19.32 |
+| integers | 17.75 | 18.95 |
+| branches | 22.71 | 22.37 |
+| recursion | 37.04 | 38.30 |
+| dispatch | 97.20 | 23.38 |
+| arrays | 21.47 | 20.69 |
+| gc | 57.62 | 54.83 |
+| strings | 73.40 | 71.29 |
+| polymorphic | 76.04 | 70.97 |
+| fields | 107.23 | 22.49 |
+| division | 57.87 | 64.80 |
+
+The method call and field loops took 75.9% and 79.0% less time respectively.
+Startup, integers, recursion and division took longer in this run. Check
+the target device before choosing a mode for a particular script.
+
 ## Rubynho 0.4.1 and mruby 3.4.0
 
 The following command runs each interpreter with only a script path.
@@ -226,7 +284,7 @@ build/rubynho --stats bench/gc.rb
 build/tiny/rubynho --memory 32768 --stats bench/gc.rb
 ```
 
-In 0.4.0 the default VM peaked at 98,358 tracked bytes with 162 collections.
-The compact VM under a 32 KiB limit peaked at 28,726 bytes with 971
+In 0.5.0 the default VM peaked at 98,467 tracked bytes with 162 collections.
+The compact VM under a 32 KiB limit peaked at 28,766 bytes with 971
 collections. Smaller limits trade memory for more frequent full collections.
 These numbers exclude host allocations and process overhead.
