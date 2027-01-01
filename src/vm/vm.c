@@ -1,5 +1,6 @@
 #include "vm.h"
 #include "../numeric/small.h"
+#include "object/cache.h"
 
 static inline bool rn_vm_binary(rn_State *L, Op op, Value a, Value b, Value *out)
 {
@@ -279,10 +280,24 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
             if (!rn_vm_closure(L, f, fn->constants[ins.a].as.fn, &result)) goto failed;
             goto push;
         case OP_SEND:
-            if (!ins.flags && !L->keyword_slot && L->status == RN_OK &&
+            if (ins.flags <= 1 && !L->keyword_slot && L->status == RN_OK &&
                 ins.b < available && ins.a < fn->const_count) {
                 size_t pos = top - ins.b - 1;
-                const DispatchEntry *entry = cached_method(L, stack[pos], fn->constants[ins.a]);
+                Value key = fn->constants[ins.a];
+                bool store = ins.b == 2;
+                if (stack[pos].type == RN_ARRAY && (store || (ins.b == 1 && !ins.flags)) &&
+                    stack[pos + 1].type == RN_INTEGER && rn_builtin_index(L, key, store)) {
+                    Array *a = stack[pos].as.array;
+                    int64_t index = stack[pos + 1].as.i;
+                    if (store) {
+                        result = stack[pos + 2];
+                        if (!rn_array_set(L, a, index, result)) goto failed;
+                    } else result = rn_array_get(a, index);
+                    stack[pos] = result;
+                    L->top = pos + 1;
+                    continue;
+                }
+                const DispatchEntry *entry = ins.flags ? NULL : cached_method(L, stack[pos], key);
                 if (entry) {
                     if (!invoke_cached(L, f, entry, pos, ins.b, &result)) goto failed;
                     stack[pos] = result;

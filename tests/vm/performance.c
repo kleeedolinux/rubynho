@@ -54,6 +54,14 @@ int main(void)
         rn_gettop(L) != 1) return EXIT_FAILURE;
     rn_clearerror(L);
     expect(L, "seq(8)", 21);
+    /* Warm builtin indexing in the interpreter. Check growth and negative
+     * indexes, then ensure a class edit invalidates both cached misses. */
+    rn_setjit(L, false);
+    expect(L, "def at(a,i); a[i]; end; def put(a,i,v); a[i]=v; end;"
+              "a=[0]; at(a,0); put(a,0,11); put(a,3,31);"
+              "at(a,-1) + at(a,0)", 42);
+    expect(L, "class Array; def [](i); 40; end; def []=(i,v); 0; end; end;"
+              "a=[1]; put(a,0,2) + at(a,0)", 42);
     rn_close(L);
     return EXIT_SUCCESS;
 }

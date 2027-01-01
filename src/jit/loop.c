@@ -1,5 +1,6 @@
 #include "internal.h"
 #include "trace.h"
+#include "object/cache.h"
 
 enum { J_HOT = 32, J_CACHE = 8, J_BATCH = 65536, J_LENGTH = 128 };
 
@@ -257,19 +258,12 @@ void rn_jit_free(rn_State *L, Function *fn)
  * receiver class, then rule out a host callback. Recheck at every entry. */
 static bool j_builtin_access(rn_State *L, const Function *fn, const JLoop *p, Value recv)
 {
-    if (recv.type != RN_ARRAY || !recv.as.array || L->depth >= L->config.call_limit)
-        return false;
+    if (recv.type != RN_ARRAY || !recv.as.array) return false;
     for (unsigned i = 0; i < 2; ++i) {
         if (!p->access[i]) continue;
         if (p->access[i] > fn->const_count) return false;
         Value key = fn->constants[p->access[i] - 1];
-        if (key.type != RN_SYMBOL || !key.as.str || !key.as.str->frozen) return false;
-        const String *name = key.as.str;
-        size_t count = sizeof L->dispatch / sizeof *L->dispatch;
-        const DispatchEntry *cache = &L->dispatch[name->hash % count];
-        if (cache->name != name || cache->klass != rn_class_of(L, recv) ||
-            cache->owner || rn_table_get(L->natives, name).type == RN_NATIVE)
-            return false;
+        if (!rn_builtin_index(L, key, i != 0)) return false;
     }
     return true;
 }
