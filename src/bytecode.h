@@ -40,7 +40,8 @@ typedef enum {
     OP_DUP_N, /* duplicate top a values */
     OP_GET_SCOPED_CONST, OP_GET_BLOCK,
     OP_MARK_STACK, /* store operand depth in locals[a] */
-    OP_DECONSTRUCT /* a = protocol symbol, followed by b symbol keys */
+    OP_DECONSTRUCT, /* a = protocol symbol, followed by b symbol keys */
+    OP_PATTERN_KEY /* a = missing key symbol, b = root distance from condition */
 } Op;
 enum { RN_CALL_KEYWORDS = 8 };
 enum { RN_PATTERN_ARRAY, RN_PATTERN_HASH, RN_PATTERN_KEYS };

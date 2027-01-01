@@ -6,6 +6,16 @@ bool obj_exception_method(RN_METHOD_ARGS)
     if (recv.type != RN_OBJECT) return false;
     bool initialize = rn_name_is(name, "initialize");
     bool message = rn_name_is(name, "message");
+    bool read_key = rn_name_is(name, "key");
+    bool matchee = rn_name_is(name, "matchee");
+    if (read_key || matchee) {
+        if (!obj_is_a(L, recv, L->pattern_key_error)) return false;
+        if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
+        Hash *fields = recv.as.instance->ivars;
+        if (rn_hash_find_bytes(fields, read_key ? "@key" : "@matchee", read_key ? 4 : 8, RN_SYMBOL, out))
+            return true;
+        return rn_fail(L, RN_ARGUMENT, read_key ? "no key is available" : "no matchee is available");
+    }
     if (!initialize && !message && !rn_name_is(name, "to_s")) return false;
 
     /* Use the original ancestry even if the script reassigns Exception. */

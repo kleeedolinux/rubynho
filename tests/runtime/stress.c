@@ -17,6 +17,9 @@ static uint32_t next_word(uint32_t *seed)
 int main(void)
 {
     static const char *const snippets[] = {
+        "{id:3, data:[0,3,4]} => {id:,data:[*,^id,k,*]}; k",
+        "case {x:1}; in {x:, **r}; r; else; 0; end",
+        "begin; [{}] => [{tag:}]; rescue NoMatchingPatternKeyError => e; e.key; end",
         "class Box; def initialize(x); @x=x; end; def value = @x; end; Box.new(42).value",
         "s = 'red'; h = {s=>1}; s << s; [s, h['red'], h.keys]",
         "x = 0; while x < 90; x += 1; end; x",

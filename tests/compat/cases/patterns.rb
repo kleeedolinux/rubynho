@@ -226,3 +226,99 @@ player = Player.new
 puts player.match({id: 22}), player.match({id: 23})
 #=> true
 #=> false
+
+# case extended pattern-missing-key
+entry = {x: 42}
+begin
+  entry => {y:}
+rescue NoMatchingPatternKeyError => err
+  puts err.key, entry.equal?(err.matchee), err.class.superclass, err.message
+end
+#=> y
+#=> true
+#=> NoMatchingPatternError
+#=> {x: 42}: key not found: :y
+
+# case extended pattern-nested-key-error
+row = {name: "apple"}
+begin
+  [row] => [{price:}]
+rescue NoMatchingPatternKeyError => err
+  puts err.matchee.equal?(row), err.key, err.respond_to?(:key)
+end
+#=> true
+#=> price
+#=> true
+
+# case extended pattern-case-key-error
+begin
+  case {item: 12}
+  in {missing:}
+    puts missing
+  end
+rescue NoMatchingPatternError => err
+  puts err.class, err.key
+end
+#=> NoMatchingPatternKeyError
+#=> missing
+
+# case extended pattern-case-fallthrough
+row = {price: 12}
+case row
+in {missing:}
+  puts "bad"
+in {price:}
+  puts price
+end
+begin
+  case row
+  in {a:}
+    puts a
+  in {b:}
+    puts b
+  end
+rescue NoMatchingPatternError => e
+  puts e.class
+end
+#=> 12
+#=> NoMatchingPatternError
+
+# case extended pattern-find-key-retry
+[{}, {x: 0}, {y: 9}] => [*, {y:}, *]
+puts y
+#=> 9
+
+# case extended pattern-alternative-key-retry
+case {b: 2}
+in {a: 1} | {b: 2}
+  puts "yes"
+end
+#=> yes
+
+# case extended pattern-inline-list
+[1, 2, 3, 4] => head, *middle, tail
+puts head, middle.join(","), tail
+#=> 1
+#=> 2,3
+#=> 4
+
+# case extended pattern-inline-find
+[4, 2, 9, 1] => *before, 2, 9, *after
+puts before.join(","), after.join(",")
+#=> 4
+#=> 1
+
+# case extended pattern-inline-guard
+case [2, 5, 8]
+in first, *rest if first == 2
+  puts rest.sum
+else
+  puts 0
+end
+#=> 13
+
+# case extended pattern-trailing-comma
+[4, 8] => first,; puts first
+puts (([1, 2, 3] in 1, 2, 3))
+#=> 4
+#=> true

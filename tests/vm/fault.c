@@ -51,6 +51,7 @@ int main(void)
         {.op = OP_DUP_N, .a = UINT32_MAX}, {.op = OP_END_TRY},
         {.op = OP_CLOSURE, .a = UINT32_MAX},
         {.op = OP_MARK_STACK, .a = UINT32_MAX}, {.op = OP_JUMP, .b = 1},
+        {.op = OP_DECONSTRUCT}, {.op = OP_PATTERN_KEY, .b = UINT16_MAX},
         {.op = OP_END_TRY, .flags = 1}
     };
     const Insn push = {.op = OP_NIL};

@@ -54,6 +54,7 @@ static bool known(rn_State *L, Value recv, String *key, bool priv)
     case RN_OBJECT:
         if (recv.as.instance->klass == L->enumerator_class)
             return listed(key, "each next peek rewind size");
+        if (listed(key, "matchee key")) return obj_is_a(L, recv, L->pattern_key_error);
         return listed(key, "message exception backtrace set_backtrace") &&
                obj_is_a(L, recv, L->exception_class);
     default: return false;

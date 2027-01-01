@@ -5,6 +5,9 @@
  * Both remain ordinary stack roots across Ruby callbacks and collections. */
 typedef struct {
     Hash *names;
+    Array *checks;
+    unsigned containers;
+    bool strict;
     uint32_t bindings;
 } Pattern;
 
@@ -39,24 +42,34 @@ static void pattern_child(Parser *p, Pattern *ctx, uint32_t *failed) {
     *failed = rn_p_emit(p, OP_JUMP_FALSE, *failed, 0);
 }
 
-/* Only a leading star can start a find pattern. Ignore nested rests. */
-static bool is_find_pattern(Parser *p) {
-    if (p->cur.kind != TK_STAR) return false;
+/* A comma outside delimiters starts an implicit array pattern. A second
+ * outer star after a comma identifies a find pattern. Both decisions need
+ * lookahead, but commas in nested containers and pin expressions belong
+ * to those children. Leave the actual token cursor untouched. */
+static bool pattern_ahead(Parser *p, bool find, bool implicit) {
+    if (find && p->cur.kind != TK_STAR) return false;
+    if (!find && p->cur.kind == TK_STAR) return true;
     Lexer scan = p->lex;
     unsigned depth = 0;
     bool after_comma = false;
+    TokenKind kind = p->cur.kind;
     for (;;) {
-        TokenKind kind = lex_next(&scan).kind;
-        if (kind == TK_ERROR || kind == TK_EOF) return false;
-        if (kind == TK_NL) continue;
-        if (!depth && kind == TK_STAR && after_comma) return true;
+        if (kind == TK_ERROR || kind == TK_EOF || kind == TK_SEMI) return false;
+        if (!depth) {
+            if (kind == TK_THEN || kind == TK_IF || kind == TK_UNLESS ||
+                (implicit && kind == TK_NL && !after_comma) ||
+                rn_p_terminator(kind)) return false;
+            if (find && kind == TK_STAR && after_comma) return true;
+            if (!find && kind == TK_COMMA) return true;
+        }
         if (kind == TK_RBRACKET || kind == TK_RPAREN || kind == TK_RBRACE) {
             if (!depth) return false;
             --depth;
         } else if (kind == TK_LBRACKET || kind == TK_LPAREN || kind == TK_LBRACE) {
             if (++depth > RN_PARSE_DEPTH) return false;
         }
-        after_comma = kind == TK_COMMA;
+        if (kind != TK_NL) after_comma = kind == TK_COMMA;
+        kind = lex_next(&scan).kind;
     }
 }
 
@@ -103,8 +116,10 @@ static void find_pattern(Parser *p, Pattern *ctx, TokenKind close, uint32_t *fai
     if (!count) rn_p_syntax(p, "find pattern requires an inner pattern");
     rn_p_expect(p, TK_STAR);
     if (rn_p_match(p, TK_IDENT)) suffix = p->prev;
-    rn_p_skip_nl(p);
-    rn_p_expect(p, close);
+    if (close != TK_EOF) {
+        rn_p_skip_nl(p);
+        rn_p_expect(p, close);
+    }
     if (p->failed) return;
     uint32_t elements = rn_p_constant(p, rn_int(count));
     rn_p_patch_to(p, width, elements);
@@ -174,12 +189,16 @@ static void array_pattern(Parser *p, Pattern *ctx, TokenKind close, uint32_t *fa
             pattern_child(p, ctx, failed);
             ++count;
         }
-        rn_p_skip_nl(p);
+        if (close != TK_EOF) rn_p_skip_nl(p);
         if (!rn_p_match(p, TK_COMMA)) break;
         rn_p_skip_nl(p);
-        if (p->cur.kind == close) open = true;
+        if (p->cur.kind == close || (close == TK_EOF &&
+            (p->cur.kind == TK_SEMI || p->cur.kind == TK_THEN || rn_p_terminator(p->cur.kind)))) {
+            open = true;
+            break;
+        }
     }
-    rn_p_expect(p, close);
+    if (close != TK_EOF) rn_p_expect(p, close);
     if (p->failed) return;
     Function *fn = p->scope->fn;
     if (open) fn->code[compare].op = OP_GE;
@@ -250,6 +269,12 @@ static void hash_pattern(Parser *p, Pattern *ctx, TokenKind close,
         rn_p_emit(p, OP_CONST, index, 0);
         rn_p_send_name(p, "key?", 1);
         *failed = rn_p_emit(p, OP_JUMP_FALSE, *failed, 0);
+        if (ctx->strict && !p->failed) {
+            if (!ctx->checks) ctx->checks = rn_array(p->L, 2);
+            int64_t site = ((int64_t)*failed << 16) | (2 * ctx->containers);
+            if (!ctx->checks || !rn_array_push(p->L, ctx->checks, rn_int(site)))
+                rn_p_syntax(p, "cannot record pattern key");
+        }
         rn_p_emit(p, OP_DUP, 0, 0);
         rn_p_emit(p, OP_CONST, index, 0);
         TokenKind next = p->cur.kind;
@@ -297,9 +322,15 @@ static void container_pattern(Parser *p, Pattern *ctx, TokenKind close, bool has
     uint32_t call = rn_p_emit(p, OP_DECONSTRUCT, protocol, 0);
     uint32_t failed = UINT32_MAX;
     rn_p_skip_nl(p);
+    ++ctx->containers;
     if (hash) hash_pattern(p, ctx, close, &failed, call);
-    else if (is_find_pattern(p)) find_pattern(p, ctx, close, &failed);
-    else array_pattern(p, ctx, close, &failed);
+    else if (pattern_ahead(p, true, close == TK_EOF)) {
+        bool strict = ctx->strict;
+        ctx->strict = false; /* A missing key can still match a later window. */
+        find_pattern(p, ctx, close, &failed);
+        ctx->strict = strict;
+    } else array_pattern(p, ctx, close, &failed);
+    --ctx->containers;
     rn_p_emit(p, OP_POP, 0, 0);
     rn_p_emit(p, OP_TRUE, 0, 0);
     uint32_t done = rn_p_jump(p, OP_JUMP);
@@ -380,8 +411,11 @@ static void pattern(Parser *p, Pattern *ctx) {
     if (!rn_p_enter(p)) return;
     uint32_t matched = UINT32_MAX;
     uint32_t bindings = ctx->bindings;
+    size_t checks = ctx->checks ? ctx->checks->len : 0;
     pattern_atom(p, ctx);
     while (rn_p_match(p, TK_PIPE)) {
+        /* All but the last alternative can fall through to another match. */
+        if (ctx->checks) ctx->checks->len = checks;
         rn_p_emit(p, OP_DUP, 0, 0);
         matched = rn_p_emit(p, OP_JUMP_TRUE, matched, 0);
         rn_p_emit(p, OP_POP, 0, 0);
@@ -402,6 +436,29 @@ static void pattern(Parser *p, Pattern *ctx) {
     rn_p_leave(p);
 }
 
-void rn_p_pattern(Parser *p) {
-    pattern(p, &(Pattern){0});
+Array *rn_p_pattern(Parser *p, bool strict) {
+    Pattern ctx = {.strict = strict};
+    if (!p->failed && !rn_p_starts_label(p) && pattern_ahead(p, false, true))
+        container_pattern(p, &ctx, TK_EOF, false);
+    else pattern(p, &ctx);
+    return ctx.checks;
+}
+
+/* Only a rightward assignment or a single clause without else commits to
+ * a key error. Resolve these sites after the regular miss chain is patched. */
+void rn_p_require_keys(Parser *p, const Array *checks) {
+    if (!checks || p->failed) return;
+    Function *fn = p->scope->fn;
+    for (size_t i = 0; i < checks->len; ++i) {
+        uint64_t site = (uint64_t)checks->items[i].as.i;
+        size_t pc = (size_t)(site >> 16);
+        if (pc < 2 || pc >= fn->count || fn->code[pc].op != OP_JUMP_FALSE ||
+            fn->code[pc-2].op != OP_CONST) {
+            rn_p_syntax(p, "invalid key match site");
+            return;
+        }
+        fn->code[pc].op = OP_PATTERN_KEY;
+        fn->code[pc].a = fn->code[pc-2].a;
+        fn->code[pc].b = (uint16_t)site;
+    }
 }

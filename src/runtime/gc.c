@@ -174,6 +174,7 @@ static void mark_roots(rn_State *L)
     mark(L, L->module_class);
     mark(L, L->enumerator_class);
     mark(L, L->exception_class);
+    mark(L, L->pattern_key_error);
     for (unsigned i = 0; i <= RN_USERDATA; i++) mark(L, L->classes[i]);
     visit(L, L->main);
     visit(L, L->pending_exception);

@@ -262,6 +262,17 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
             if (handlers.count) rn_vm_unwind_jump(&handlers, pc);
             continue;
         }
+        case OP_PATTERN_KEY:
+            if (ins.flags || ins.b < 2 || (ins.b & 1) || ins.b >= available ||
+                ins.a >= fn->const_count || fn->constants[ins.a].type != RN_SYMBOL ||
+                !fn->constants[ins.a].as.str || stack[top - 2].type != RN_HASH)
+                return rn_vm_bad(L);
+            if (!rn_truthy(stack[top - 1])) {
+                rn_vm_key_error(L, stack[top - 1 - ins.b], stack[top - 2], fn->constants[ins.a]);
+                goto failed;
+            }
+            --L->top;
+            continue;
         case OP_DECONSTRUCT:
             if (!rn_vm_deconstruct(L, f, ins)) goto failed;
             continue;

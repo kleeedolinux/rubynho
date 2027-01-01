@@ -56,7 +56,8 @@ static void no_match(Parser *p) {
 
 void rn_p_match_pattern(Parser *p, bool required) {
     rn_p_skip_nl(p);
-    rn_p_pattern(p);
+    Array *checks = rn_p_pattern(p, required);
+    rn_p_require_keys(p, checks);
     rn_p_emit(p, OP_SWAP, 0, 0);
     rn_p_emit(p, OP_POP, 0, 0);
     if (required) {
@@ -70,9 +71,10 @@ void rn_p_match_pattern(Parser *p, bool required) {
 
 static void pattern_clauses(Parser *p) {
     uint32_t exits = UINT32_MAX;
+    Array *checks = NULL;
     while (rn_p_match(p, TK_IN)) {
         rn_p_skip_nl(p);
-        rn_p_pattern(p);
+        checks = rn_p_pattern(p, exits == UINT32_MAX);
         uint32_t miss = rn_p_jump(p, OP_JUMP_FALSE);
         if (rn_p_match(p, TK_IF) || rn_p_match(p, TK_UNLESS)) {
             bool invert = p->prev.kind == TK_UNLESS;
@@ -88,7 +90,10 @@ static void pattern_clauses(Parser *p) {
     }
     rn_p_emit(p, OP_POP, 0, 0);
     if (rn_p_match(p, TK_ELSE)) rn_p_body(p);
-    else no_match(p);
+    else {
+        rn_p_require_keys(p, checks);
+        no_match(p);
+    }
     rn_p_expect(p, TK_END);
     rn_p_resolve_jumps(p, exits, 0);
 }

@@ -147,6 +147,17 @@ static void pattern_operands(rn_State *L) {
     *key = saved;
     assert(rn_verify_bytecode(L, f));
     compile(L, "case [1, 2]; in [*, 2, *xs]; xs; else; nil; end");
+    f = compile(L, "[{}] => [{y:}]");
+    pc = 0;
+    while (pc < f->count && f->code[pc].op != OP_PATTERN_KEY) ++pc;
+    assert(pc < f->count && f->code[pc].b == 4);
+    f->code[pc].b = 3;
+    rejected(L, f);
+    f->code[pc].b = 6;
+    rejected(L, f);
+    f->code[pc].b = 4;
+    f->code[pc].a = UINT32_MAX;
+    rejected(L, f);
 }
 
 int main(void) {

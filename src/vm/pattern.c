@@ -1,4 +1,5 @@
 #include "vm.h"
+#include "string/str.h"
 
 /* The compiler tests respond_to? first, then requests exactly the named
  * keys or all keys (nil) when an exact match or rest binding needs them.
@@ -44,4 +45,35 @@ bool rn_vm_deconstruct(rn_State *L, Frame *f, Insn ins)
                                         : "deconstruct must return Array");
     L->stack[top - 1] = result;
     return true;
+}
+
+/* Use the original exception class even if guest code changes its constant.
+ * This path has no callbacks or safepoints until the pending exception owns
+ * the matchee, key and rendered message. */
+bool rn_vm_key_error(rn_State *L, Value root, Value view, Value key)
+{
+    Instance *instance = rn_alloc_obj(L, RN_OBJECT, sizeof(*instance));
+    if (!instance) return false;
+    instance->klass = L->pattern_key_error;
+    Value error = rn_obj(RN_OBJECT, instance);
+    String *description = rn_format(L, root, true);
+    String *field = description ? rn_format(L, key, true) : NULL;
+    if (!field) return false;
+    StrBuf text = {0};
+    Value message;
+    if (!sb_add(L, &text, description->data, description->len) ||
+        !sb_add(L, &text, ": key not found: ", 17) ||
+        !sb_add(L, &text, field->data, field->len)) {
+        sb_free(L, &text);
+        return false;
+    }
+    if (!sb_finish(L, &text, &message)) return false;
+    String *k = rn_string(L, "@key", 4);
+    if (!k || !rn_set_ivar(L, error, k, key)) return false;
+    k = rn_string(L, "@matchee", 8);
+    if (!k || !rn_set_ivar(L, error, k, view)) return false;
+    k = rn_string(L, "@message", 8);
+    if (!k || !rn_set_ivar(L, error, k, message)) return false;
+    L->pending_exception = error;
+    return rn_fail(L, RN_RUNTIME, "%.511s", message.as.str->data);
 }

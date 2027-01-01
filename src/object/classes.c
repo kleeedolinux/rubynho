@@ -127,11 +127,16 @@ bool rn_init_classes(rn_State *L)
     if (!runtime_error || !builtin(L, "FrozenError", runtime_error)) return false;
     static const char *const errors[] = {
         "TypeError", "ArgumentError", "RangeError",
-        "ZeroDivisionError", "LocalJumpError", "NoMatchingPatternError"
+        "ZeroDivisionError", "LocalJumpError"
     };
     for (size_t i = 0; i < sizeof(errors) / sizeof(*errors); ++i) {
         if (!builtin(L, errors[i], standard)) return false;
     }
+
+    Class *pattern_error = builtin(L, "NoMatchingPatternError", standard);
+    if (!pattern_error) return false;
+    L->pattern_key_error = builtin(L, "NoMatchingPatternKeyError", pattern_error);
+    if (!L->pattern_key_error) return false;
 
     Instance *main = rn_alloc_obj(L, RN_OBJECT, sizeof(*main));
     if (!main) return false;

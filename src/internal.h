@@ -154,7 +154,7 @@ struct rn_State {
     size_t gc_threshold, gc_index, gc_end;
     Hash *globals, *constants, *natives, *registry;
     int64_t next_ref;
-    Class *enumerator_class, *module_class, *exception_class, *false_class, *object_class, *classes[RN_USERDATA+1];
+    Class *enumerator_class, *module_class, *exception_class, *pattern_key_error, *false_class, *object_class, *classes[RN_USERDATA+1];
     Value main, unwind_target, unwind_value;
     /* A keyword argument belongs to a call, never to the underlying Hash.
      * The caller keeps this slot rooted until dispatch returns. */
