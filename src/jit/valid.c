@@ -7,16 +7,19 @@ bool j_valid(const JTrace *t)
     if (!t || !t->nlocals || t->nlocals > J_LOCALS ||
         t->nconstants > J_CONST || t->nops > J_MAX_OPS) return false;
 
+    if (t->array && (t->branch || t->array > t->nlocals ||
+                     t->output[t->array - 1])) return false;
+
     bool defined[J_SLOTS] = {false};
     for (size_t i = 0; i < t->nlocals; ++i) {
         for (size_t j = 0; j < i; ++j)
             if (t->local[i] == t->local[j]) return false;
-        defined[i] = true;
+        defined[i] = t->array != i + 1;
     }
     for (size_t i = 0; i < t->nconstants; ++i)
         defined[J_LOCALS + i] = true;
 
-    bool guarded = false, branched = false;
+    bool guarded = false, branched = false, loaded = false, stored = false;
     for (size_t i = 0; i < t->nops; ++i) {
         const JOp *op = &t->ops[i];
         if (op->lhs >= J_SLOTS || !defined[op->lhs]) return false;
@@ -32,8 +35,17 @@ bool j_valid(const JTrace *t)
                 guarded = true;
             }
             break;
+        case J_STORE:
+            if (!t->array || stored || op->dst) return false;
+            stored = true;
+            break;
+        case J_LOAD:
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_SET_LOCAL:
         case OP_AND: case OP_OR: case OP_XOR: case OP_MOD:
+            if (op->op == J_LOAD) {
+                if (!t->array || op->rhs != op->lhs) return false;
+                loaded = true;
+            }
             if (op->op == OP_MOD && (op->rhs < J_LOCALS || op->rhs >= J_TEMP ||
                 t->constants[op->rhs - J_LOCALS] <= 0)) return false;
             if (op->dst < J_TEMP || op->dst >= J_SLOTS || defined[op->dst])
@@ -49,5 +61,6 @@ bool j_valid(const JTrace *t)
         if (out && (out < J_TEMP || out >= J_SLOTS || !defined[out]))
             return false;
     }
+    if (t->array && !loaded && !stored) return false;
     return guarded && (!t->branch || branched);
 }

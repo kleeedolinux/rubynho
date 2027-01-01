@@ -27,6 +27,11 @@ int main(void)
 
     /* Mutate one field at a time so each case exercises its own check. */
 #define REJECT(change) do { JTrace t = good; t.change; reject(&t, #change); } while (0)
+    REJECT(array = 1); /* receiver cannot be reassigned */
+    REJECT(array = 2); /* receiver cannot flow into arithmetic */
+    REJECT(array = UINT8_MAX);
+    REJECT(ops[1].op = J_STORE);
+    REJECT(ops[1].op = J_LOAD);
     REJECT(branch = 1);
     REJECT(branch = 2);
     REJECT(branch = UINT8_MAX);

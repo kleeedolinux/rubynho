@@ -76,6 +76,9 @@ int main(void)
                "if i % 3 == 0; x += 1; else; x += 2; end; i += 1; end; s", 512);
     boundaries("i = 0; score = 0; while i < 1800; if i % 3 == 0; score += i; "
                "else; score -= 1; end; i += 1; end; score", 537900);
+    /* An overflowing integer operation follows an uncommitted array update. */
+    boundaries("a=[0]; x=9223372036854775700; i=0; while i<512; "
+               "a[-1]+=1; x+=1; i+=1; end; a[0]", 512);
     /* A zero stride must hand back control at each batch boundary. */
     for (Mode mode = INTERPRETER; mode <= NATIVE; ++mode) {
         Run stuck = run("i = 0; while i < 1; i += 0; end", 0, 1500000, mode);

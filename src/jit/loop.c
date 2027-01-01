@@ -9,6 +9,7 @@ typedef struct JLoop {
     size_t header, tail;
     unsigned hits;
     bool tried_native;
+    uint32_t access[2]; /* one-based name constant indices for [] and []= */
     JTrace trace, *other;
     JNative native;
     struct JLoop *next;
@@ -54,7 +55,8 @@ static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other)
     for (size_t pc = loop->header; pc < loop->tail; ++pc) {
         Insn ins = fn->code[pc];
         ++t->cost;
-        if (ins.flags || t->nops == J_MAX_OPS || sp >= J_SLOTS) return false;
+        if (ins.flags && !(ins.op == OP_SEND && ins.flags == 1)) return false;
+        if (t->nops == J_MAX_OPS || sp >= J_SLOTS) return false;
         switch (ins.op) {
         case OP_JUMP:
             if (ins.b || ins.a <= pc || ins.a > loop->tail) return false;
@@ -92,6 +94,36 @@ static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other)
             }
             break;
         }
+        case OP_SEND: {
+            bool store = ins.b == 2;
+            if ((!store && (ins.b != 1 || ins.flags)) || sp <= ins.b ||
+                ins.a == UINT32_MAX || ins.a >= fn->const_count) return false;
+            Value key = fn->constants[ins.a];
+            if (key.type != RN_SYMBOL || !rn_name_is(key.as.str, store ? "[]=" : "[]") ||
+                !key.as.str->frozen) return false;
+            unsigned base = sp - ins.b - 1;
+            uint8_t recv = stack[base], index = stack[base + 1];
+            if (recv >= t->nlocals || (t->array && t->array != recv + 1))
+                return false;
+            t->array = (uint8_t)(recv + 1);
+            loop->access[store] = ins.a + 1;
+            if (store) {
+                uint8_t value = stack[base + 2];
+                t->ops[t->nops++] = (JOp){J_STORE, 0, index, value};
+                stack[base] = value;
+            } else {
+                if (temp == J_SLOTS) return false;
+                t->ops[t->nops++] = (JOp){J_LOAD, temp, index, index};
+                stack[base] = temp++;
+            }
+            sp = base + 1;
+            break;
+        }
+        case OP_DUP_N:
+            if (!ins.a || ins.a > sp || ins.a > J_SLOTS - sp) return false;
+            memcpy(stack + sp, stack + sp - ins.a, ins.a);
+            sp += ins.a;
+            break;
         case OP_DUP:
             if (!sp) return false;
             stack[sp] = stack[sp-1];
@@ -220,6 +252,28 @@ void rn_jit_free(rn_State *L, Function *fn)
     }
 }
 
+/* The dispatch cache records only unmetered lookups and is cleared on
+ * method/ancestor edits and collection. Require a fresh miss on the actual
+ * receiver class, then rule out a host callback. Recheck at every entry. */
+static bool j_builtin_access(rn_State *L, const Function *fn, const JLoop *p, Value recv)
+{
+    if (recv.type != RN_ARRAY || !recv.as.array || L->depth >= L->config.call_limit)
+        return false;
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!p->access[i]) continue;
+        if (p->access[i] > fn->const_count) return false;
+        Value key = fn->constants[p->access[i] - 1];
+        if (key.type != RN_SYMBOL || !key.as.str || !key.as.str->frozen) return false;
+        const String *name = key.as.str;
+        size_t count = sizeof L->dispatch / sizeof *L->dispatch;
+        const DispatchEntry *cache = &L->dispatch[name->hash % count];
+        if (cache->name != name || cache->klass != rn_class_of(L, recv) ||
+            cache->owner || rn_table_get(L->natives, name).type == RN_NATIVE)
+            return false;
+    }
+    return true;
+}
+
 bool rn_jit_loop(rn_State *L, Function *fn, size_t header, size_t tail,
                  Value *locals, size_t nlocals, size_t *next_pc)
 {
@@ -242,10 +296,17 @@ bool rn_jit_loop(rn_State *L, Function *fn, size_t header, size_t tail,
     const JTrace *t = &p->trace;
     if (!t->nops) return false;
     int64_t slots[J_SLOTS];
+    Array *array = NULL;
     for (size_t i = 0; i < t->nlocals; ++i) {
         size_t local = t->local[i];
-        if (local >= nlocals || locals[local].type != RN_INTEGER) return false;
-        slots[i] = locals[local].as.i;
+        if (local >= nlocals) return false;
+        if (t->array == i + 1) {
+            if (!j_builtin_access(L, fn, p, locals[local])) return false;
+            array = locals[local].as.array;
+        } else {
+            if (locals[local].type != RN_INTEGER) return false;
+            slots[i] = locals[local].as.i;
+        }
     }
     for (size_t i = 0; i < t->nconstants; ++i)
         slots[J_LOCALS + i] = t->constants[i];
@@ -256,7 +317,7 @@ bool rn_jit_loop(rn_State *L, Function *fn, size_t header, size_t tail,
     uint64_t allowed = L->remaining / cost;
     if (!allowed) return false;
     size_t limit = allowed < J_BATCH ? (size_t)allowed : J_BATCH;
-    if (L->config.native_jit && !p->other && !p->tried_native) {
+    if (L->config.native_jit && !array && !p->other && !p->tried_native) {
         p->tried_native = true;
         size_t bytes = j_page_size();
         if (bytes && fits(L, bytes) && rn_reserve(L, bytes) &&
@@ -266,7 +327,9 @@ bool rn_jit_loop(rn_State *L, Function *fn, size_t header, size_t tail,
     ++L->stats.jit_entries;
     if (p->native.entry) ++L->stats.jit_native_entries;
     size_t done, spent = 0;
-    if (p->other) {
+    if (array) {
+        done = j_array(t, slots, limit, L, array);
+    } else if (p->other) {
         done = j_paths(t, p->other, slots, limit, &spent);
     } else {
         done = p->native.entry ? p->native.entry(slots, limit)
@@ -275,7 +338,7 @@ bool rn_jit_loop(rn_State *L, Function *fn, size_t header, size_t tail,
     }
     if (done < limit) ++L->stats.jit_exits;
     if (!done) return false;
-    if (done > limit || !rn_charge(L, spent)) return false;
+    if (done > limit || (!array && !rn_charge(L, spent))) return false;
     for (size_t i = 0; i < t->nlocals; ++i)
         if (t->output[i] || (p->other && p->other->output[i]))
             locals[t->local[i]] = rn_int(slots[i]);

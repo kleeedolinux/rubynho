@@ -67,6 +67,12 @@ int main(void)
                    -10153360, native != 0);
         check_loop("i = -600; s = 0; while i < 800; if i % 11 == 7; "
                    "s += i; end; i += 1; end; s", 12864, native != 0);
+        /* An equivalent negative index observes the staged write. */
+        check_loop("a=[3,5]; i=0; s=0; while i<300; a[i%2]=i; "
+                   "s+=a[i%2-2]; i+=1; end; s", 44850, native != 0);
+        /* Replay a failed store on the growth path, including its nil gap. */
+        check_loop("a=[0]; i=0; while i<300; a[i & 64]=i; i+=1; end; a[64]",
+                   255, native != 0);
         /* The failing guard still increments i, exactly once. */
         check_loop("i = 0; s = 0; while (i += 1) < 256; s += i; end; "
                    "i * 100000 + s", 25632640, native != 0);

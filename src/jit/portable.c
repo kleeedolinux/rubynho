@@ -1,4 +1,5 @@
 #include "trace.h"
+#include "internal.h"
 #include <string.h>
 
 #if !defined(RN_JIT_C11) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 5))
@@ -73,10 +74,12 @@ static bool counted(const JTrace *t, int64_t *slots, size_t limit, size_t *done)
 /* Both paths execute the same prefix. On a false internal guard switch
  * suffixes without recomputing the condition or committing pending writes. */
 static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots,
-                        size_t limit, size_t *spent)
+                        size_t limit, size_t *spent, rn_State *L, Array *array)
 {
     for (size_t done = 0; done < limit; ++done) {
         const JTrace *t = first;
+        Value *write = NULL;
+        int64_t pending = 0;
         for (unsigned i = 0; i < t->nops; ++i) {
             const JOp op = t->ops[i];
             const int64_t a = slots[op.lhs];
@@ -96,6 +99,20 @@ static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots
             case OP_ADD: if (add_overflow(a, b, &slots[op.dst])) return done; break;
             case OP_SUB: if (sub_overflow(a, b, &slots[op.dst])) return done; break;
             case OP_MUL: if (mul_overflow(a, b, &slots[op.dst])) return done; break;
+            case J_LOAD: case J_STORE: {
+                if (!array) return done;
+                int64_t index = a < 0 ? a + (int64_t)array->len : a;
+                if (index < 0 || (uint64_t)index >= array->len) return done;
+                Value *item = &array->items[(size_t)index];
+                if (item->type != RN_INTEGER) return done;
+                if (op.op == J_STORE) {
+                    write = item;
+                    pending = b;
+                } else {
+                    slots[op.dst] = item == write ? pending : item->as.i;
+                }
+                break;
+            }
             case OP_MOD:
                 if (b <= 0) return done;
                 slots[op.dst] = a % b;
@@ -108,7 +125,10 @@ static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots
                 t = other;
             }
         }
-        /* All writes were to temp slots. Commit after the last guard. */
+        /* Charge each array lap before publishing its write. An interrupt
+         * or a failed guard cannot expose a partially executed iteration. */
+        if (array && !rn_charge(L, t->cost)) return done;
+        if (write) *write = rn_int(pending);
         for (unsigned i = 0; i < t->nlocals; ++i)
             if (t->output[i]) slots[i] = slots[t->output[i]];
         if (spent) *spent += t->cost;
@@ -127,13 +147,21 @@ size_t j_paths(const JTrace *t, const JTrace *other, int64_t *slots,
         memcmp(t->constants, other->constants, t->nconstants * sizeof *t->constants) ||
         memcmp(t->ops, other->ops, t->branch * sizeof(JOp))) return 0;
     *spent = 0;
-    return j_execute(t, other, slots, limit, spent);
+    return j_execute(t, other, slots, limit, spent, NULL, NULL);
 }
 
 size_t j_portable(const JTrace *t, int64_t *slots, size_t limit)
 {
-    if (!slots || !limit || !j_valid(t) || t->branch) return 0;
+    if (!slots || !limit || !j_valid(t) || t->branch || t->array) return 0;
     size_t fused;
     if (counted(t, slots, limit, &fused)) return fused;
-    return j_execute(t, NULL, slots, limit, NULL);
+    return j_execute(t, NULL, slots, limit, NULL, NULL, NULL);
+}
+
+size_t j_array(const JTrace *t, int64_t *slots, size_t limit,
+               rn_State *L, Array *array)
+{
+    if (!slots || !L || !array || !array->items || array->len > array->cap ||
+        array->cap > SIZE_MAX / sizeof(Value) || !j_valid(t) || !t->array || !t->cost) return 0;
+    return j_execute(t, NULL, slots, limit, NULL, L, array);
 }
