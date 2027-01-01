@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define RN_VERSION "0.9.0"
+#define RN_VERSION "0.10.0"
 typedef struct rn_State rn_State;
 typedef enum {
     RN_OK, RN_SYNTAX, RN_RUNTIME, RN_TYPE, RN_ARGUMENT, RN_NAME,
