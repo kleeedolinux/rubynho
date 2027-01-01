@@ -37,6 +37,78 @@ static Value *local_slot(Frame *f, Value *locals, Insn ins)
     return env && ins.a < env->count ? &env->values[ins.a] : NULL;
 }
 
+/* Reuse the object layer's weak dispatch cache for ordinary positional
+ * sends. It is cleared on collection and method edits. Keep no pointers
+ * to cache entries across calls into Ruby. */
+static const DispatchEntry *cached_method(rn_State *L, Value recv, Value key)
+{
+    if (recv.type != RN_OBJECT || !recv.as.instance || recv.as.instance->singleton ||
+        key.type != RN_SYMBOL || !key.as.str || !key.as.str->frozen)
+        return NULL;
+    const DispatchEntry *entry =
+        &L->dispatch[key.as.str->hash % (sizeof L->dispatch / sizeof *entry)];
+    if (entry->name != key.as.str || entry->klass != recv.as.instance->klass ||
+        !entry->owner || entry->method.type != RN_FUNCTION)
+        return NULL;
+    return entry;
+}
+
+/* Calls with only required parameters and no escaped locals have the
+ * same stack layout on every invocation. Copy arguments into the same
+ * slots used by the general binder, preserving the caller and GC roots. */
+static bool invoke_cached(rn_State *L, Frame *caller, const DispatchEntry *entry,
+                          size_t pos, uint16_t argc, Value *out)
+{
+    Function *method = entry->method.as.fn;
+    Value *receiver = &L->stack[pos];
+    size_t top = L->top;
+    if (!method || method->captures || method->block || method->keywords ||
+        method->reject_keywords || method->keyword_required ||
+        method->has_rest || method->post_count || method->min_arity != argc ||
+        method->arity != argc || method->locals != argc || argc > RN_STACK_MAX - top)
+        return rn_execute(L, method, *receiver, entry->owner, NULL, argc, receiver + 1,
+                          rn_nil(), out);
+
+    if (!rn_enter(L)) return false;
+    Value *locals = L->stack + top;
+    if (argc == 1) *locals = receiver[1];
+    else if (argc) memcpy(locals, receiver + 1, argc * sizeof(Value));
+    Frame frame = {
+        .fn = method, .owner = entry->owner, .self = *receiver,
+        .base = top + argc, .prev = caller
+    };
+    L->frame = &frame;
+    L->base = L->top = frame.base;
+    bool ok = rn_vm_run(L, &frame, locals, argc, out);
+    L->frame = caller;
+    L->top = top;
+    L->base = caller->base;
+    rn_leave(L);
+    return ok;
+}
+
+/* Small instance-variable tables store symbol keys in a dense array.
+ * Resolve an existing short key without hashing a second time. Never
+ * retain a slot across a call or mutation that could resize the table.
+ * Long names and indexed tables use the normal metered accessors. */
+static Value *instance_slot(Value self, Value key)
+{
+    if (self.type != RN_OBJECT || !self.as.instance ||
+        key.type != RN_SYMBOL || !key.as.str || key.as.str->len >= 64)
+        return NULL;
+    Hash *table = self.as.instance->ivars;
+    if (!table || table->slots || table->len > 8) return NULL;
+    for (size_t i = 0; i < table->len; ++i) {
+        Entry *e = &table->entries[i];
+        if (e->key.type != RN_SYMBOL || !e->key.as.str) continue;
+        const String *s = e->key.as.str, *name = key.as.str;
+        if (s == name || (s->hash == name->hash && s->len == name->len &&
+                          !memcmp(s->data, name->data, name->len)))
+            return &e->value;
+    }
+    return NULL;
+}
+
 /* Every operand is visible to GC while executing a slow path. Stack storage
  * is fixed for the lifetime of a state, including calls back into the VM. */
 bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
@@ -124,8 +196,21 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
             }
             continue;
         }
-        case OP_GET_GLOBAL: case OP_SET_GLOBAL:
         case OP_GET_IVAR: case OP_SET_IVAR:
+            if (!ins.flags && ins.a < fn->const_count) {
+                Value *slot = instance_slot(f->self, fn->constants[ins.a]);
+                if (slot) {
+                    if (ins.op == OP_GET_IVAR) {
+                        result = *slot;
+                        goto push;
+                    }
+                    if (!available) return rn_vm_bad(L);
+                    *slot = stack[top - 1];
+                    continue;
+                }
+            }
+            /* fall through */
+        case OP_GET_GLOBAL: case OP_SET_GLOBAL:
         case OP_GET_CONST: case OP_SET_CONST: case OP_GET_SCOPED_CONST:
         case OP_DEF: case OP_CLASS:
             if (!rn_vm_variable(L, f, ins)) goto failed;
@@ -193,7 +278,20 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                 return rn_vm_bad(L);
             if (!rn_vm_closure(L, f, fn->constants[ins.a].as.fn, &result)) goto failed;
             goto push;
-        case OP_SEND: case OP_SEND_BLOCK: case OP_YIELD: case OP_SUPER:
+        case OP_SEND:
+            if (!ins.flags && !L->keyword_slot && L->status == RN_OK &&
+                ins.b < available && ins.a < fn->const_count) {
+                size_t pos = top - ins.b - 1;
+                const DispatchEntry *entry = cached_method(L, stack[pos], fn->constants[ins.a]);
+                if (entry) {
+                    if (!invoke_cached(L, f, entry, pos, ins.b, &result)) goto failed;
+                    stack[pos] = result;
+                    L->top = pos + 1;
+                    continue;
+                }
+            }
+            /* fall through */
+        case OP_SEND_BLOCK: case OP_YIELD: case OP_SUPER:
             if (!rn_vm_call(L, f, ins, (int)fn->arity, locals)) goto failed;
             continue;
         case OP_TRY:
