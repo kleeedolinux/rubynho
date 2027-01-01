@@ -53,10 +53,16 @@ static bool array_new(rn_State *L, int argc, const Value *argv, Value block, Val
 
 static bool initialize(rn_State *L, Value instance, int argc, const Value *argv, Value block)
 {
+    /* A fresh instance has no singleton methods. The first lookup in
+     * its own class has no ancestor charge. Probe by bytes to avoid a
+     * temporary Ruby string for every user-defined constructor call. */
+    Value method, ignored;
+    Class *owner = instance.as.instance->klass;
+    if (rn_hash_find_bytes(owner->methods, "initialize", 10, RN_SYMBOL, &method) &&
+        method.type != RN_NIL)
+        return obj_invoke(L, instance, owner, method, argc, argv, block, &ignored);
     String *name = rn_string(L, "initialize", 10);
     if (!name) return false;
-    Value method, ignored;
-    Class *owner;
     if (obj_lookup(L, instance, name, &owner, &method))
         return obj_invoke(L, instance, owner, method, argc, argv, block, &ignored);
     if (L->status != RN_OK) return false;

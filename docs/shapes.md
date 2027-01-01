@@ -1,6 +1,6 @@
 # Instance variable shapes
 
-Each Ruby instance keeps its values in its own insertion-ordered hash. A
+Each Ruby instance keeps its values in its own insertion-ordered field map. A
 shape describes the order of its instance variables. Instances that acquire
 `@x` and then `@y` share the same two transitions, even across classes.
 Instances that add these fields in reverse order follow a different path.
@@ -28,18 +28,23 @@ ordinary dispatch. The shape table stores no Ruby object pointers.
 
 ## Bounds and fallback
 
+- A map starts with a [compact vector](gc.md#small-instance-variable-maps).
+  On the ninth field or a name of 64 bytes or more it moves to a private
+  hash, preserving the original order. Names and values in the old vector
+  remain available if a budget check or allocation fails.
 - The per-state table holds up to 127 nonempty shapes with at most 16
   fields each. Each transition or slot search probes at most 16 entries.
-- Names of 64 bytes or more stay on the metered hash path. Class object
-  variables also use the regular hash implementation. The 16-field bound
-  keeps direct updates below the first extra hash probe charge. Appending
-  a new field always goes through the checked hash insertion path.
+- Names of 64 bytes or more stay on the metered hash path. Class objects
+  have the same storage choices for their own instance variables, with no
+  shape cache. The 16-field bound keeps direct updates below the first
+  extra hash probe charge.
 - The first eligible insertion can allocate the table, 2,312 bytes on a
   64-bit build. The table must fit in one sixty-fourth of the memory quota
   and one quarter of the remaining allowance. All bytes count toward the
   memory limit. Failure to allocate this optional table leaves the
   assignment intact.
-- If a transition cannot be recorded, the instance keeps using its hash.
+- If a transition cannot be recorded, the instance searches its field map
+  directly.
   Under memory pressure the allocator releases the table before reporting
   quota exhaustion. Existing fields remain valid. A later table
   starts its IDs above all previous IDs, so old instances fall back to the

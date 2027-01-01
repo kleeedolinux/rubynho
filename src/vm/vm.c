@@ -70,7 +70,7 @@ static inline Value *instance_slot(rn_State *L, Value self, Value key)
         key.type != RN_SYMBOL || !key.as.str || key.as.str->len >= 64)
         return NULL;
     const Instance *instance = self.as.instance;
-    Hash *fields = instance->ivars;
+    Fields *fields = instance->ivars;
     if (!fields) return NULL;
     if (!instance->shape) return rn_untracked_slot(fields, key.as.str);
     return rn_shape_cached(L, instance, key.as.str);

@@ -9,6 +9,27 @@ Hash *rn_hash(rn_State *L)
     return rn_alloc_obj(L, RN_HASH, sizeof(Hash));
 }
 
+/* The compact map already checked uniqueness and owns immutable names.
+ * Rebuild the dense prefix in a single allocation. The first indexed
+ * append still goes through grow() and pays for its rehash normally. */
+Hash *col_expand_fields(rn_State *L, const Fields *small)
+{
+    _Static_assert((int)RN_SMALL_FIELDS <= (int)SMALL_TABLE, "field prefix needs no index");
+    Hash *h = rn_hash(L);
+    if (!h || !small) return h;
+    size_t cap = small->cap < 2 ? 2 : small->cap;
+    h->entries = rn_resize(L, NULL, 0, cap * sizeof(Entry));
+    if (!h->entries) return NULL;
+    h->cap = cap;
+    for (size_t i = 0; i < small->len; ++i) {
+        Field f = small->entries[i];
+        Value key = rn_obj(RN_SYMBOL, f.name);
+        h->entries[i] = (Entry){key, f.value, col_tagged_hash(RN_SYMBOL, f.name->hash)};
+    }
+    h->len = small->len;
+    return h;
+}
+
 static bool position(const Hash *h, Value key, uint64_t hash, rn_State *L,
                      size_t *index, const char *bytes, size_t len)
 {

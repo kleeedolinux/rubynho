@@ -65,7 +65,7 @@ static Run run(int mode, size_t budget, const char *code)
     CHECK(!stats.jit_native_entries);
     r.work = stats.instructions - before;
     if (r.status != RN_OK) snprintf(r.error, sizeof r.error, "%s", rn_lasterror(L));
-    Hash *fields = L->stack[0].as.instance->ivars;
+    Fields *fields = L->stack[0].as.instance->ivars;
     CHECK(fields && fields->len == 2);
     r.a = fields->entries[0].value.as.i;
     r.b = fields->entries[1].value.as.i;

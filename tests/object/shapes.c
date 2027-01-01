@@ -145,8 +145,8 @@ static void fallback(void)
     Value obj = blank(L);
     String *x = key(L, "@x");
     size_t limit = L->config.memory_limit;
-    /* Exactly enough for the ordinary hash, no room for optional caching. */
-    L->config.memory_limit = rn_stats(L).memory_used + sizeof(Hash) + 2 * sizeof(Entry);
+    /* Exactly enough for the first compact field, no room for optional caching. */
+    L->config.memory_limit = rn_stats(L).memory_used + sizeof(Fields) + sizeof(Field);
     assert(rn_set_ivar(L, obj, x, rn_int(7)) && rn_status(L) == RN_OK);
     assert(!L->shapes && rn_stats(L).memory_used == L->config.memory_limit);
     expect(L, obj, x, 7);

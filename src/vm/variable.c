@@ -107,12 +107,7 @@ bool rn_vm_variable(rn_State *L, Frame *f, Insn insn)
         return true;
     }
     case OP_GET_IVAR:
-        if (defined) {
-            Hash *ivars = f->self.type == RN_CLASS ? f->self.as.klass->ivars :
-                          f->self.type == RN_OBJECT ? f->self.as.instance->ivars : NULL;
-            bool found = ivars && rn_hash_find(ivars, rn_obj(RN_SYMBOL, name), NULL);
-            return rn_push(L, rn_bool(found));
-        }
+        if (defined) return rn_push(L, rn_bool(rn_ivar_defined(f->self, name)));
         return rn_get_ivar(L, f->self, name, &result) && rn_push(L, result);
     case OP_SET_GLOBAL:
     case OP_SET_CONST:

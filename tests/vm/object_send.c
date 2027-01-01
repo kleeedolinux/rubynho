@@ -47,7 +47,7 @@ typedef struct {
 
 static Result run(rn_State *L, size_t budget)
 {
-    Hash *h = L->stack[0].as.instance->ivars;
+    Fields *h = L->stack[0].as.instance->ivars;
     assert(h && h->len == 2);
     h->entries[0].value = h->entries[1].value = rn_int(0);
     L->config.instruction_limit = budget;
@@ -125,7 +125,7 @@ static void writer_during_mark(void)
     rn_State *L = program(false);
     assert(rn_eval(L, "def erase(o); o.x=0; end; "
                       "$other=Gauge.new; $other.x='before'; $other") == RN_OK);
-    Hash *h = L->stack[2].as.instance->ivars;
+    Fields *h = L->stack[2].as.instance->ivars;
     Value old = h->entries[0].value;
     assert(old.type == RN_STRING);
     assert(rn_loadstring(L, "erase($g); erase($other)") == RN_OK);

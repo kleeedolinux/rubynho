@@ -37,6 +37,19 @@ static void gc_hash_range(rn_State *L, Hash *h, size_t begin, size_t end)
     }
 }
 
+static void gc_fields(rn_State *L, Fields *fields)
+{
+    if (!fields) return;
+    if (fields->large) {
+        mark(L, fields->large);
+        return;
+    }
+    for (size_t i = 0; i < fields->len; ++i) {
+        mark(L, fields->entries[i].name);
+        visit(L, fields->entries[i].value);
+    }
+}
+
 static void gc_trace(rn_State *L, Obj *o)
 {
     switch (o->type) {
@@ -70,7 +83,7 @@ static void gc_trace(rn_State *L, Obj *o)
         mark(L, c->methods);
         mark(L, c->singleton);
         mark(L, c->constants);
-        mark(L, c->ivars);
+        gc_fields(L, c->ivars);
         mark(L, c->classvars);
         break;
     }
@@ -78,7 +91,7 @@ static void gc_trace(rn_State *L, Obj *o)
         Instance *i = (Instance *)o;
         mark(L, i->klass);
         mark(L, i->singleton);
-        mark(L, i->ivars);
+        gc_fields(L, i->ivars);
         if (o->size == sizeof(Enumerator) && i->klass == L->enumerator_class) {
             Enumerator *e = (Enumerator *)o;
             visit(L, e->source);
@@ -116,6 +129,11 @@ static void gc_trace(rn_State *L, Obj *o)
 static void destroy(rn_State *L, Obj *o)
 {
     switch (o->type) {
+    case RN_CLASS: case RN_OBJECT: {
+        Fields *fields = o->type == RN_CLASS ? ((Class *)o)->ivars : ((Instance *)o)->ivars;
+        if (fields) rn_resize(L, fields, rn_fields_size(fields), 0);
+        break;
+    }
     case RN_ARRAY: {
         Array *a = (Array *)o;
         if (!rn_array_embedded(a)) rn_resize(L, a->items, a->cap * sizeof(Value), 0);

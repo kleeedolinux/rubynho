@@ -11,9 +11,18 @@ bool obj_exception_method(RN_METHOD_ARGS)
     if (read_key || matchee) {
         if (!obj_is_a(L, recv, L->pattern_key_error)) return false;
         if (argc) return rn_fail(L, RN_ARGUMENT, "expected no arguments");
-        Hash *fields = recv.as.instance->ivars;
-        if (rn_hash_find_bytes(fields, read_key ? "@key" : "@matchee", read_key ? 4 : 8, RN_SYMBOL, out))
-            return true;
+        Fields *fields = recv.as.instance->ivars;
+        const char *wanted = read_key ? "@key" : "@matchee";
+        if (fields && fields->large) {
+            if (rn_hash_find_bytes(fields->large, wanted, strlen(wanted), RN_SYMBOL, out))
+                return true;
+        } else if (fields) {
+            for (size_t i = 0; i < fields->len; ++i)
+                if (rn_name_is(fields->entries[i].name, wanted)) {
+                    *out = fields->entries[i].value;
+                    return true;
+                }
+        }
         return rn_fail(L, RN_ARGUMENT, read_key ? "no key is available" : "no matchee is available");
     }
     if (!initialize && !message && !rn_name_is(name, "to_s")) return false;

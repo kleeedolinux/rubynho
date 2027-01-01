@@ -33,10 +33,10 @@ void rn_shapes_free(rn_State *L)
 
 static uint32_t shape_transition(rn_State *L, const Instance *instance)
 {
-    const Hash *fields = instance->ivars;
+    const Fields *fields = instance->ivars;
     if (!fields || !fields->len || fields->len > SHAPE_FIELDS) return 0;
-    const Value key = fields->entries[fields->len - 1].key;
-    if (key.type != RN_SYMBOL || key.as.str->len >= 64) return 0;
+    const String *key = rn_field_name(fields, fields->len - 1);
+    if (key->len >= 64) return 0;
     if (fields->len > 1 && (!instance->shape || !L->shapes)) return 0;
     struct ShapeTable *table = shape_table(L);
     if (!table) return 0;
@@ -48,7 +48,7 @@ static uint32_t shape_transition(rn_State *L, const Instance *instance)
     }
     /* Equal fingerprints may share a layout. The low bits must match
      * the initial bucket in rn_shape_probe, which checks actual names. */
-    uint32_t hash = (uint32_t)key.as.str->hash;
+    uint32_t hash = (uint32_t)key->hash;
     unsigned bucket = (unsigned)(hash ^ (hash >> 16) ^ (parent * 167u)) & (SHAPE_BUCKETS - 1);
     for (unsigned probe = 0; probe < SHAPE_PROBES; ++probe) {
         uint8_t id = table->transitions[bucket];
@@ -84,19 +84,19 @@ void rn_shape_append(rn_State *L, Instance *instance)
     instance->shape = shape_transition(L, instance);
 }
 
-Value *rn_untracked_slot(Hash *fields, const String *name)
+Value *rn_untracked_slot(Fields *fields, const String *name)
 {
-    if (fields->slots || fields->len > 8) return NULL;
+    if (fields->large) return NULL;
     for (size_t i = 0; i < fields->len; ++i) {
-        Entry *entry = &fields->entries[i];
-        if (rn_ivar_matches(entry, name)) return &entry->value;
+        Field *entry = &fields->entries[i];
+        if (rn_ivar_matches(entry->name, name)) return &entry->value;
     }
     return NULL;
 }
 
 /* Resolve a cold name or a receiver with a different field order. Update
- * the hint only after checking the actual symbol in the receiver's hash. */
-Value *rn_shape_probe(rn_State *L, const FieldShape *node, Hash *fields, String *name)
+ * the hint only after checking the actual symbol in the receiver's field map. */
+Value *rn_shape_probe(rn_State *L, const FieldShape *node, Fields *fields, String *name)
 {
     if (fields->len != node->depth) return NULL;
     unsigned pos = (unsigned)name->hash & (SHAPE_FIELDS - 1);
@@ -104,11 +104,10 @@ Value *rn_shape_probe(rn_State *L, const FieldShape *node, Hash *fields, String 
         if (!(node->occupied & (1u << pos))) return NULL;
         unsigned index = (unsigned)(node->slots >> (4 * pos)) & 15u;
         if (index >= fields->len) return NULL;
-        Entry *entry = &fields->entries[index];
-        if (rn_ivar_matches(entry, name)) {
+        if (rn_ivar_matches(rn_field_name(fields, index), name)) {
             name->ivar_hint = (uint8_t)(index + 1);
             ++L->stats.shape_hits;
-            return &entry->value;
+            return rn_field_value(fields, index);
         }
         pos = (pos + 1) & (SHAPE_FIELDS - 1);
     }

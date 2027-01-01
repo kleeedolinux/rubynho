@@ -36,16 +36,14 @@ static bool make_exception(rn_State *L, Value target, int argc, const Value *arg
     Instance *copy = rn_alloc_obj(L, RN_OBJECT, sizeof *copy);
     if (!copy) return false;
     copy->klass = old->klass;
-    if (old->ivars) {
-        if (!rn_charge(L, old->ivars->len)) return false;
-        copy->ivars = rn_hash(L);
-        if (!copy->ivars) return false;
-        for (size_t i = 0; i < old->ivars->len; ++i) {
-            const Entry *e = &old->ivars->entries[i];
-            if (!rn_hash_set(L, copy->ivars, e->key, e->value)) return false;
-        }
-    }
     *out = rn_obj(RN_OBJECT, copy);
+    if (old->ivars) {
+        Fields *fields = old->ivars;
+        if (!rn_charge(L, fields->len)) return false;
+        for (size_t i = 0; i < fields->len; ++i)
+            if (!rn_set_ivar(L, *out, rn_field_name(fields, i), *rn_field_value(fields, i)))
+                return false;
+    }
     String *key = rn_string(L, "@message", 8);
     return key && rn_set_ivar(L, *out, key, argv[0]);
 }

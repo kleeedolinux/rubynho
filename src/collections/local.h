@@ -7,6 +7,7 @@ bool col_eql(Value a, Value b);
 bool col_eql_budget(rn_State *L, Value a, Value b, bool *out);
 uint64_t col_tagged_hash(rn_Type type, uint64_t hash);
 uint64_t col_hash(Value key);
+Hash *col_expand_fields(rn_State *L, const Fields *small);
 size_t col_find(const Hash *h, Value key);
 bool col_get(rn_State *L, Hash *h, Value key, Value *out);
 bool col_lookup(rn_State *L, const Hash *h, Value key, size_t *index);

@@ -86,6 +86,24 @@ to the mutating instruction outside the step. There is no hard time bound.
 Use short, non-reentrant [userdata finalizers](userdata.md) and schedule
 expensive host jobs separately.
 
+## Small instance variable maps
+
+An object with no instance variables needs no field storage. The first
+assignment allocates space for one immutable name and its value. Capacity
+doubles up to eight fields. The collector traces these pairs while
+visiting their owner, eliminating a separate object to mark and sweep.
+On a 64-bit build a one-field instance occupies 96 tracked bytes, down
+from 200 with a private hash. This excludes the field name itself, the
+class, the optional shape cache and any objects referred to by the value.
+
+The ninth field or a name at least 64 bytes long moves the entries into
+an ordinary private hash. The collector then traces that hash separately.
+During promotion both storage areas must fit in the quota. The owner
+retains a 16-byte descriptor on a 64-bit build after the transition.
+During marking an unscanned owner preserves its old references before
+switching storage. The [field tests](../tests/runtime/fields.c) cover
+this transition, cycles, mutable names and failed growth.
+
 ## Persistent references in games
 
 The host can retain each Ruby game object with `rn_ref` and release its

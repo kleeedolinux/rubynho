@@ -30,11 +30,11 @@ struct ShapeTable {
     uint8_t count;
 };
 
-/* Called only after a successful append to the instance's private Hash. */
+/* Called only after a successful append to the instance's field map. */
 void rn_shape_append(rn_State *L, Instance *instance);
 
-Value *rn_shape_probe(rn_State *L, const FieldShape *node, Hash *fields, String *name);
-Value *rn_untracked_slot(Hash *fields, const String *name);
+Value *rn_shape_probe(rn_State *L, const FieldShape *node, Fields *fields, String *name);
+Value *rn_untracked_slot(Fields *fields, const String *name);
 
 #if !defined(__OPTIMIZE_SIZE__) && (defined(__GNUC__) || defined(__clang__))
 #define RN_SHAPE_INLINE static inline __attribute__((always_inline))
@@ -44,10 +44,8 @@ Value *rn_untracked_slot(Hash *fields, const String *name);
 
 /* Compare the actual name, even for colliding hashes or stale hints. The
  * common short cases have constant lengths for inline comparisons. */
-RN_SHAPE_INLINE bool rn_ivar_matches(const Entry *entry, const String *name)
+RN_SHAPE_INLINE bool rn_ivar_matches(const String *key, const String *name)
 {
-    if (entry->key.type != RN_SYMBOL || !entry->key.as.str) return false;
-    const String *key = entry->key.as.str;
     if (key == name) return true;
     if (key->len != name->len) return false;
     switch (name->len) {
@@ -68,14 +66,13 @@ RN_SHAPE_INLINE Value *rn_shape_cached(rn_State *L, const Instance *instance, St
     if (!table) return NULL;
     uint32_t id = instance->shape - table->base;
     if (!id || id > table->count) return NULL;
-    Hash *fields = instance->ivars;
+    Fields *fields = instance->ivars;
     if (fields->len > SHAPE_FIELDS) return NULL;
     unsigned index = fields->len == 1 ? 1 : name->ivar_hint;
     if (index && index <= fields->len) {
-        Entry *entry = &fields->entries[index - 1];
-        if (rn_ivar_matches(entry, name)) {
+        if (rn_ivar_matches(rn_field_name(fields, index - 1), name)) {
             ++L->stats.shape_hits;
-            return &entry->value;
+            return rn_field_value(fields, index - 1);
         }
     }
     return rn_shape_probe(L, &table->nodes[id], fields, name);

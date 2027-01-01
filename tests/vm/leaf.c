@@ -34,7 +34,7 @@ typedef struct {
 
 static Run execute(rn_State *L, size_t budget)
 {
-    Hash *fields = L->stack[0].as.instance->ivars;
+    Fields *fields = L->stack[0].as.instance->ivars;
     CHECK(fields && fields->len == 2);
     fields->entries[0].value = rn_int(1);
     fields->entries[1].value = rn_int(2);

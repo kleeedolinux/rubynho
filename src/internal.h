@@ -90,9 +90,26 @@ static inline bool rn_array_embedded(const Array *a) {
 }
 typedef struct { Value key, value; uint64_t hash; } Entry;
 struct Hash { Obj obj; size_t len, cap; Entry *entries; uint32_t *slots; Array *defaults; };
+/* The owner traces a small vector directly. A larger map delegates to
+ * an ordinary GC-managed hash whose entries retain insertion order. */
+enum { RN_SMALL_FIELDS = 8 };
+typedef struct { String *name; Value value; } Field;
+/* The backing hash may be reclaimed before the owner during sweep.
+ * Keep the vector capacity on the owner for independent accounting.
+ * Hash entry counts fit uint32_t because the index stores one-based slots. */
+typedef struct { uint32_t len, cap; Hash *large; Field entries[]; } Fields;
+static inline String *rn_field_name(const Fields *f, size_t i) {
+    return f->large ? f->large->entries[i].key.as.str : f->entries[i].name;
+}
+static inline Value *rn_field_value(Fields *f, size_t i) {
+    return f->large ? &f->large->entries[i].value : &f->entries[i].value;
+}
+static inline size_t rn_fields_size(const Fields *f) {
+    return f ? sizeof *f + f->cap * sizeof(Field) : 0;
+}
 struct Range { Obj obj; Value start, end; bool exclusive, upto; };
-struct Class { Obj obj; String *name; Class *super, *origin, *outer; Hash *methods, *singleton, *constants, *ivars, *classvars; bool module, included; };
-struct Instance { Obj obj; Class *klass; Hash *ivars, *singleton; uint32_t shape; };
+struct Class { Obj obj; String *name; Class *super, *origin, *outer; Hash *methods, *singleton, *constants, *classvars; Fields *ivars; bool module, included; };
+struct Instance { Obj obj; Class *klass; Fields *ivars; Hash *singleton; uint32_t shape; };
 typedef struct {
     Instance instance;
     Value source, stride, parameter;
@@ -254,6 +271,7 @@ bool rn_send(rn_State *L, Value recv, String *name, int argc, const Value *argv,
 bool rn_super(rn_State *L, Class *owner, Value recv, String *name, int argc, const Value *argv, Value block, Value *out);
 bool rn_define(rn_State *L, Class *owner, Value recv, Function *fn, bool singleton);
 bool rn_open_class(rn_State *L, Class *owner, Value super, Function *body, bool module, Class **out);
+bool rn_ivar_defined(Value recv, String *name);
 bool rn_get_ivar(rn_State *L, Value recv, String *name, Value *out);
 bool rn_set_ivar(rn_State *L, Value recv, String *name, Value value);
 bool rn_get_scoped_const(rn_State *L, Class *owner, String *name, Value *out);
