@@ -5,7 +5,7 @@
 
 enum { LEAF_NONE, LEAF_READ, LEAF_WRITE, LEAF_BINARY, LEAF_UPDATES };
 enum { MAX_UPDATES = 4 };
-enum { FALLTHROUGH = 1, TAKEN = 2 };
+enum { FALLTHROUGH = 1, TAKEN = 2, RECURSIVE = 4 };
 
 static bool field_key(const Function *fn, const Insn *op)
 {
@@ -118,6 +118,8 @@ void rn_site_fill(rn_State *L, const Function *fn, size_t pc,
     Value method = e->method;
     if (method.type == RN_FUNCTION && method.as.fn) {
         site.plan = (uint8_t)leaf_plan(method.as.fn);
+        if ((site.plan & RN_CONDITIONAL) && rn_vm_recursive_plan(method.as.fn, name))
+            site.plan |= RECURSIVE;
         site.arity = (uint16_t)method.as.fn->arity;
         site.peak = site.plan == LEAF_READ || site.plan == LEAF_WRITE ? 1 : 2;
     } else if ((method.type != RN_SYMBOL && method.type != RN_STRING) || !method.as.str) {
@@ -209,8 +211,10 @@ static bool conditional_return(rn_State *L, const CallSite *site,
         !num_small((Op)test[2].op, x->as.i, y->as.i, &result) ||
         result.type != RN_BOOL) return false;
     bool taken = result.as.boolean == (test[3].op == OP_JUMP_TRUE);
-    if (!(site->plan & (taken ? TAKEN : FALLTHROUGH))) return false;
     size_t pc = taken ? test[3].a : start + 4;
+    if (!(site->plan & (taken ? TAKEN : FALLTHROUGH)))
+        return (site->plan & RECURSIVE) && L->config.jit &&
+               rn_vm_recursive(L, fn, receiver, pc, 4 + (start != 0), out);
     const Value *value = leaf_load(L, fn, ops + pc, receiver, NULL, 0);
     if (!value) return false;
     bool jumps = ops[pc + 1].op == OP_JUMP;

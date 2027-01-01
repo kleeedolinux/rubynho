@@ -21,6 +21,9 @@ bool rn_vm_deconstruct(rn_State *L, Frame *f, Insn insn);
 bool rn_vm_literal(rn_State *L, Frame *f, Insn insn);
 bool rn_vm_call(rn_State *L, Frame *f, Insn insn, int argc, const Value *argv);
 bool rn_vm_leaf(rn_State *L, const CallSite *site, const Value *receiver, Value *out);
+bool rn_vm_recursive_plan(const Function *fn, const String *name);
+bool rn_vm_recursive(rn_State *L, const Function *fn, const Value *args,
+                     size_t pc, unsigned prefix, Value *out);
 
 /* block.c owns rn_call_proc. frame.c catches nonlocal return on
  * !rn_vm_run with rn_vm_catch(L, rn_obj(RN_ENV,f->env), out).

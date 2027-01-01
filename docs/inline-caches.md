@@ -97,7 +97,7 @@ An integer comparison can also select a simple return without creating
 a frame. For example, the base case of a recursive method can return
 an argument immediately. The VM checks the selected path, charges only
 its executed instructions and uses the original source lines for errors.
-If the selected arm requires a call or allocation, the method runs normally.
+An arm requiring allocation or an unrecognized call runs in the ordinary VM.
 
 For `@x += dx`, the interpreter can use the same verified slot for the
 read and the write. A subsequent `@y += @x` reads the new value of `@x`.
@@ -116,3 +116,43 @@ as well as invalidation after collection and method redefinition.
 interpreter and [portable loop compiler](jit.md). A generated accessor
 can hit a cache without incrementing that counter. Recompile C and C++
 hosts against the matching header because 0.5.0 extends `rn_Stats`.
+
+## Reusing recursive integer results
+
+With the default JIT setting, a conditional site can also specialize a
+short method with one required integer argument that calls itself. The
+VM first checks the whole method, including both arms. Eligible bodies
+use a comparison with a simple base case, local reads, integer constants,
+arithmetic, branches and sends of the same method name. Every recursive
+send must target the original receiver. Writes, field reads, blocks, other
+method names and captured locals make a method ineligible.
+
+For example, subproblems in this expression repeat within one call.
+
+```ruby
+def ways(n)
+  return 1 if n <= 0
+  ways(n - 2) + ways(n - 1)
+end
+puts ways(8)
+# 55
+```
+
+The evaluator uses an explicit continuation stack and remembers up to 16
+integer results during one invocation. A hit requires the exact argument,
+sufficient work for the whole subtree and room for its peak operand use
+and call depth at the new location. It never stores state across invocations.
+The scratch values live above the current top of the fixed VM stack and
+cannot be observed by guest code. The evaluator allocates no heap objects.
+
+A plan spans at most 64 bytecodes. Each attempt executes at most 2,048
+steps, polling for cancellation on each step. A collision replaces an
+entry. An unsupported value, overflow, exception, insufficient budget or
+failed guard discards all temporary results. The ordinary VM resumes at
+the original call, preserving error locations and integer promotion.
+
+This is a VM specialization. The counters for inlined calls, cache hits
+and specialized operations include the logical work in reused subtrees.
+It emits no executable pages and does not increment loop JIT entries.
+Use `--no-jit` to disable reuse. The [limit tests](../tests/vm/recursive.c)
+compare every instruction cutoff, stack pressure and depth limits.
