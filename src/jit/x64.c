@@ -45,7 +45,7 @@ static void branch(X64 *b, uint8_t condition, size_t target)
 size_t j_x64(const JTrace *t, uint8_t code[J_CODE])
 {
     _Static_assert(J_SLOTS <= 32, "disp8 must reach all slots");
-    if (!code || !t || t->branch || t->array || !j_valid(t)) return 0;
+    if (!code || !t || t->branch || t->array || t->receiver || !j_valid(t)) return 0;
     X64 b = { .code = code };
     const uint8_t prefix[] = {
         0xf3, 0x0f, 0x1e, 0xfa, /* endbr64 */

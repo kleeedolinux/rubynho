@@ -16,6 +16,7 @@ typedef struct {
     uint8_t nlocals, nconstants, nops;
     uint8_t branch; /* one-based comparison selecting a second path, or zero */
     uint8_t array;  /* one-based array local slot, or zero */
+    uint8_t receiver; /* one-based object local, never used as an integer */
     uint8_t cost;   /* bytecodes executed per committed lap of this path */
     uint32_t local[J_LOCALS];
     int64_t constants[J_CONST];

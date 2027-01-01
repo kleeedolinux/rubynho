@@ -30,6 +30,9 @@ int main(void)
     REJECT(array = 1); /* receiver cannot be reassigned */
     REJECT(array = 2); /* receiver cannot flow into arithmetic */
     REJECT(array = UINT8_MAX);
+    REJECT(receiver = 1); /* receiver cannot be reassigned */
+    REJECT(receiver = 2); /* receiver is never an integer operand */
+    REJECT(receiver = UINT8_MAX);
     REJECT(ops[1].op = J_STORE);
     REJECT(ops[1].op = J_LOAD);
     REJECT(branch = 1);

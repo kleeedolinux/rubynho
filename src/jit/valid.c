@@ -9,12 +9,14 @@ bool j_valid(const JTrace *t)
 
     if (t->array && (t->branch || t->array > t->nlocals ||
                      t->output[t->array - 1])) return false;
+    if (t->receiver && (t->branch || t->array || t->receiver > t->nlocals ||
+                        t->output[t->receiver - 1])) return false;
 
     bool defined[J_SLOTS] = {false};
     for (size_t i = 0; i < t->nlocals; ++i) {
         for (size_t j = 0; j < i; ++j)
             if (t->local[i] == t->local[j]) return false;
-        defined[i] = t->array != i + 1;
+        defined[i] = t->array != i + 1 && t->receiver != i + 1;
     }
     for (size_t i = 0; i < t->nconstants; ++i)
         defined[J_LOCALS + i] = true;

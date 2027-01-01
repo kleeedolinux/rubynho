@@ -36,7 +36,7 @@ static uint32_t offset(unsigned from, unsigned to)
 
 size_t j_arm64(const JTrace *t, uint8_t code[J_CODE])
 {
-    if (!code || !t || t->branch || t->array || !j_valid(t)) return 0;
+    if (!code || !t || t->branch || t->array || t->receiver || !j_valid(t)) return 0;
     Arm a = {0};
     unsigned exits[J_MAX_OPS], nexits = 0;
     unsigned next = FIRST_REG;
