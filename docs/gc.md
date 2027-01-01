@@ -65,9 +65,9 @@ sweep. In either configuration, `rn_gc` and `rn_close` release all spare cells.
 One unit snapshots the roots, traces one small object, visits up to 16
 values or eight hash entries in a larger object, changes phase, sweeps
 one object or releases one excess cell in incremental mode. The root
-snapshot includes the stack, live frames, state
-tables, pending exception and unwind values. A partially scanned array or
-hash can grow between steps. Its cursor is an index into the current
+snapshot includes the stack, live frames, state tables, pending exception
+and unwind values. A partially scanned array or hash can grow between
+steps. Its cursor is an index into the current
 storage, with the scan length fixed when that object was first visited.
 
 During marking the VM preserves overwritten references. A bulk edit that
@@ -84,10 +84,27 @@ to the mutating instruction outside the step. There is no hard time bound.
 Use short, non-reentrant [userdata finalizers](userdata.md) and schedule
 expensive host jobs separately.
 
+## Persistent references in games
+
+The host can retain each Ruby game object with `rn_ref` and release its
+handle with `rn_unref`. The collector marks the private registry itself
+in the root snapshot. Its keys are integers, so each later unit can visit
+up to 16 referenced values. Ordinary Ruby hashes still require checking
+both keys and values and visit at most eight entries per unit.
+
+Releasing a handle swaps the last entry into the vacant position. If
+marking is active, the collector preserves the removed value and the
+moved value in case either crosses the scan cursor. This avoids scanning
+the entire registry during removal. The lookup index only needs repairs
+within the affected cluster of slots. The operation allocates no memory,
+but its duration can vary with collisions. The order of Ruby hash entries
+is unaffected.
+
 ## Measuring
 
 ```sh
 make bench-pauses
+build/bench/pauses --game
 make bench-literals
 build/bench/literals --incremental
 build/rubynho --stats --gc-step 32 bench/gc.rb
@@ -98,6 +115,16 @@ build/rubynho --stats --gc-step 32 bench/gc.rb
 collection work is excluded. The cumulative `collections` count includes
 all completed cycles. The [pause benchmark](../bench/pauses.c) times
 individual host calls with a monotonic clock and reports both the longest
-call and total collector time for each mode. The [literal benchmark](../bench/literals.c)
-reports new cells, peak bytes and collection counts over one million arrays.
+call and total collector time for each mode.
+
+The `--game` workload keeps 16,384 Ruby sprites alive with host references.
+After a one-unit root snapshot, it releases one handle before each of the
+first 128 steps and runs 32-unit steps until the cycle completes. It reports
+the median over 21 cycles of each cycle's longest combined release and
+step, time spent in the releases, and total measured time including steps
+without releases. Setup, the root snapshot and the final correctness
+checks are outside those timings.
+
+The [literal benchmark](../bench/literals.c) reports new cells, peak bytes
+and collection counts over one million arrays.
 Use `--incremental` to repeat it with 32 units per automatic step.

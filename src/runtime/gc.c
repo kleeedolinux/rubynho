@@ -23,6 +23,19 @@ static void gc_values(rn_State *L, const Value *v, size_t count)
     for (size_t i = 0; i < count; i++) visit(L, v[i]);
 }
 
+static void gc_hash_range(rn_State *L, Hash *h, size_t begin, size_t end)
+{
+    /* Host reference keys are always immediate integer handles. */
+    if (h == L->registry) {
+        for (size_t i = begin; i < end; ++i) visit(L, h->entries[i].value);
+    } else {
+        for (size_t i = begin; i < end; ++i) {
+            visit(L, h->entries[i].key);
+            visit(L, h->entries[i].value);
+        }
+    }
+}
+
 static void gc_trace(rn_State *L, Obj *o)
 {
     switch (o->type) {
@@ -35,10 +48,7 @@ static void gc_trace(rn_State *L, Obj *o)
     case RN_HASH: {
         Hash *h = (Hash *)o;
         mark(L, h->defaults);
-        for (size_t i = 0; i < h->len; ++i) {
-            visit(L, h->entries[i].key);
-            visit(L, h->entries[i].value);
-        }
+        gc_hash_range(L, h, 0, h->len);
         break;
     }
     case RN_RANGE_VALUE: {
@@ -315,15 +325,15 @@ static bool trace_part(rn_State *L, Obj *o)
         return true;
     }
     if (!L->gc_index || count < L->gc_end) L->gc_end = count;
-    size_t chunk = o->type == RN_HASH ? 8 : 16;
-    for (size_t n = 0; n < chunk && L->gc_index < L->gc_end; ++n) {
-        size_t i = L->gc_index++;
-        if (o->type == RN_HASH) {
-            Entry *entry = &((Hash *)o)->entries[i];
-            visit(L, entry->key);
-            visit(L, entry->value);
-        } else visit(L, values[i]);
-    }
+    size_t begin = L->gc_index;
+    if (begin >= L->gc_end) return true;
+    Hash *h = o->type == RN_HASH ? (Hash *)o : NULL;
+    size_t chunk = h && h != L->registry ? 8 : 16;
+    size_t left = L->gc_end - begin;
+    size_t end = begin + (left < chunk ? left : chunk);
+    if (h) gc_hash_range(L, h, begin, end);
+    else gc_values(L, values + begin, end - begin);
+    L->gc_index = end;
     return L->gc_index >= L->gc_end;
 }
 
