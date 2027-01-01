@@ -77,5 +77,25 @@ int main(void)
         compare_modes(program, 100000);
         compare_modes(program, 2000 + 17 * k);
     }
+    /* Periodic reductions include negative dividends, an empty arm, and
+     * variants that cannot hoist their limit or stride out of the loop. */
+    static const char *const arms[] = {
+        "s += i; else; s -= 2", "s -= step; else; s += i",
+        "s += i", "s -= i; else; s += 3", "s += i; else; s += s"
+    };
+    for (size_t k = 0; k < 120; ++k) {
+        char program[256];
+        int len = snprintf(program, sizeof program,
+            "s=0; i=-250; step=2; stop=400; while i<stop; if i %% %zu %s 1; "
+            "%s; end; i += step; end; s %% 65536",
+            k / 10 + 1, (k / 5) % 2 ? "==" : "!=", arms[k % 5]);
+        if (len < 0 || (size_t)len >= sizeof program) return EXIT_FAILURE;
+        compare_modes(program, 1000000);
+        compare_modes(program, 1500 + 7 * k);
+    }
+    compare_modes("i=0; s=500; while i<s; if i%3==0; s-=1; else; s-=2; end; i+=1; end; i", 50000);
+    compare_modes("i=0; s=1; while i<500; if i%101==100; s+=1; end; i+=s; end; i", 50000);
+    compare_modes("i=0; s=9223372036854775707; while i<500; if i%2==0; "
+                  "s+=1; end; i+=1; end; s%256", 50000);
     return EXIT_SUCCESS;
 }

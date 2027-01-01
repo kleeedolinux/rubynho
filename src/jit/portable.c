@@ -71,6 +71,75 @@ static bool counted(const JTrace *t, int64_t *slots, size_t limit, size_t *done)
     return true;
 }
 
+/* A common reduction updates an accumulator only for selected counter
+ * values. Fuse both arms when the bound, step and filter stay invariant.
+ * Keep the two bytecode costs distinct, even if one arm is empty. */
+static bool filtered_sum(const JTrace *a, const JTrace *b, int64_t *slots,
+                         size_t limit, size_t *spent, size_t *done)
+{
+    if (a->branch != 3 || (a->nops != 4 && a->nops != 5) ||
+        (b->nops != 4 && b->nops != 5) || (a->nops == 4 && b->nops == 4))
+        return false;
+    const JOp guard = a->ops[0], filter = a->ops[1], check = a->ops[2];
+    unsigned index = guard.lhs, acc = (a->nops == 5 ? a : b)->ops[3].lhs;
+    if (guard.op != OP_LT || index >= a->nlocals || acc >= a->nlocals ||
+        acc == index || guard.rhs == index || guard.rhs == acc ||
+        (filter.op != OP_MOD && filter.op != OP_AND) ||
+        filter.lhs != index || filter.rhs < J_LOCALS || filter.rhs >= J_TEMP ||
+        (check.op != OP_EQ && check.op != OP_NE) ||
+        check.lhs != filter.dst || check.rhs < J_LOCALS || check.rhs >= J_TEMP)
+        return false;
+
+    const JTrace *paths[2] = {a, b};
+    const unsigned stride = a->ops[a->nops - 1].rhs;
+    if (stride >= J_TEMP || stride == index || stride == acc) return false;
+    for (unsigned p = 0; p < 2; ++p) {
+        const JTrace *t = paths[p];
+        JOp step = t->ops[t->nops - 1];
+        if (step.op != OP_ADD || step.lhs != index || step.rhs != stride ||
+            t->output[index] != step.dst) return false;
+        for (unsigned i = 0; i < t->nlocals; ++i)
+            if (i != index && i != acc && t->output[i]) return false;
+        if (t->nops == 4) {
+            if (t->output[acc]) return false;
+        } else {
+            JOp update = t->ops[3];
+            if ((update.op != OP_ADD && update.op != OP_SUB) || update.lhs != acc ||
+                update.rhs >= J_TEMP || update.rhs == acc || t->output[acc] != update.dst)
+                return false;
+        }
+    }
+
+    const int64_t divisor = slots[filter.rhs], target = slots[check.rhs];
+    if (filter.op == OP_MOD && divisor <= 0) return false;
+    int64_t value = slots[index], sum = slots[acc];
+    size_t n = 0;
+    for (; n < limit && value < slots[guard.rhs]; ++n) {
+        int64_t key = value & divisor;
+        if (filter.op == OP_MOD) {
+            key = value % divisor;
+            if (key < 0) key += divisor;
+        }
+        bool matched = check.op == OP_EQ ? key == target : key != target;
+        const JTrace *t = matched ? a : b;
+        int64_t next, total = sum;
+        if (add_overflow(value, slots[stride], &next)) break;
+        if (t->nops == 5) {
+            JOp update = t->ops[3];
+            int64_t term = update.rhs == index ? value : slots[update.rhs];
+            if (update.op == OP_ADD ? add_overflow(sum, term, &total)
+                                    : sub_overflow(sum, term, &total)) break;
+        }
+        sum = total;
+        value = next;
+        *spent += t->cost;
+    }
+    slots[index] = value;
+    slots[acc] = sum;
+    *done = n;
+    return true;
+}
+
 /* Both paths execute the same prefix. On a false internal guard switch
  * suffixes without recomputing the condition or committing pending writes. */
 static size_t j_execute(const JTrace *first, const JTrace *other, int64_t *slots,
@@ -147,6 +216,8 @@ size_t j_paths(const JTrace *t, const JTrace *other, int64_t *slots,
         memcmp(t->constants, other->constants, t->nconstants * sizeof *t->constants) ||
         memcmp(t->ops, other->ops, t->branch * sizeof(JOp))) return 0;
     *spent = 0;
+    size_t fused;
+    if (filtered_sum(t, other, slots, limit, spent, &fused)) return fused;
     return j_execute(t, other, slots, limit, spent, NULL, NULL);
 }
 
