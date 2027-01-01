@@ -17,9 +17,10 @@ single-field layout has only one possible position.
 When the hint misses, the shape maps the field hash to candidate slots.
 Only a verified match updates the hint. A method can therefore alternate
 between instances with different field orders. Neither a stale hint nor
-a hash collision can redirect an assignment to another field. The VM
-uses the resulting pointer only for the immediate load or store. The
-cache retains no pointers into Ruby objects.
+a hash collision can redirect an assignment to another field. The VM borrows
+the resulting pointer within an allocation-free operation or loop batch.
+It releases that binding before a callback, collection or return to
+ordinary dispatch. The shape table stores no Ruby object pointers.
 
 ## Bounds and fallback
 
@@ -42,7 +43,8 @@ cache retains no pointers into Ruby objects.
 
 `rn_stats(L).shape_count` counts transitions created over the state's
 lifetime. `shape_hits` counts verified slot lookups. The counters include
-accesses from the VM, C runtime and Ruby reflection.
+lookups from the VM, C runtime and Ruby reflection. Compiled loops
+can resolve a field once per batch and reuse the binding across iterations.
 
 [Shape tests](../tests/object/shapes.c) exercise shared layouts, reversed
 field order, values retained across GC, forced full-hash collisions,

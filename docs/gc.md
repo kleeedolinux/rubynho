@@ -35,6 +35,17 @@ Use `rn_gc(L)` between levels to finish any partial cycle and perform a
 fresh full collection. Closing a state always releases both heap lists and
 runs outstanding finalizers.
 
+## Reuse after an automatic full collection
+
+The state can retain dead inline array cells and short string cells with
+up to 31 bytes of original payload. Four size buckets handle strings.
+A cell must match the exact allocation size and is cleared before reuse.
+The lists together can retain at most 64 KiB or one thirty-second of the
+configured memory limit, whichever is smaller. Retained storage remains
+charged and is released under pressure, at an explicit full collection,
+at the start of an incremental cycle or on shutdown. An incremental
+sweep releases dead cells directly. Userdata never enters these lists.
+
 ## What a step covers
 
 One unit snapshots the roots, traces one small object, visits up to 16

@@ -67,15 +67,36 @@ references remain in C and never enter generated machine code.
 The portable evaluator supports one additional integer comparison in
 the loop body, such as an `if` or `unless`. It compiles both paths,
 executes the common prefix once per iteration, and runs only the selected
-branch. Native mode uses the portable evaluator for these branches, division and
-for remainder operations whose divisors are not powers of two.
+branch. Native mode uses the portable evaluator for these branches,
+division and remainders whose divisors are not powers of two.
 
-Each function tracks at most eight loops, each up to 128 bytecodes
-with eight locals, eight constants and 16 temporary values.
+### Object calls
+
+A straight-line loop can call one short, fixed-arity Ruby method on an
+invariant receiver local. Run `build/rubynho --stats bench/fields.rb`
+to see the counters. The portable compiler translates integer field reads
+and writes into temporary integer slots. An instance variable referenced
+multiple times uses the same slot, including after an assignment.
+
+Every batch rechecks the caller's inline cache, receiver class, absence
+of singleton methods, exact arity, field layout, types and call depth.
+It rebuilds the trace from the current method. The loop cache retains
+no field addresses. A second send, changing receiver, conditional body
+or incompatible method falls back to the interpreter. No guest pointer
+enters native code. The portable evaluator commits finished iterations
+and replays an incomplete iteration through the VM, including earlier
+side effects and any exception in that iteration.
+
+### Limits and counters
+
+Each function tracks at most eight loops. A loop can contain up to
+128 bytecodes including the backedge and any inlined method. Traces
+have space for eight locals, eight constants and 16 temporary values.
+Integer fields and the receiver use part of the local slot allowance.
 
 | Field from `rn_stats` | Cumulative count |
 | --- | --- |
-| `jit_compiles` | Verified traces produced |
+| `jit_compiles` | Verified traces produced, including each recompiled object batch |
 | `jit_entries` | Trace batches started, portable and native |
 | `jit_native_entries` | Batches actually executed by the native backend |
 | `jit_exits` | Batches ending early, including failed guards and arithmetic exceptions |

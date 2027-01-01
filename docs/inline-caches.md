@@ -43,11 +43,12 @@ intervening collections, `amount` has two cold misses and 249,998 hits.
 The final `puts` is a built-in and contributes one more miss.
 
 `rn_stats(L)` and `--stats` expose cumulative counters for each state.
-`cache_hits` counts successful site probes and `cache_misses` counts
+`cache_hits` counts calls using a cached resolution and `cache_misses` counts
 probes that required full dispatch. A miss may still benefit from the
 separate name cache. Both counters exclude sends that bypass site probing,
-such as calls with explicit blocks, splats, keyword arguments, setters using
-assignment syntax, class receivers and instances with singleton methods.
+such as calls with explicit blocks, splats, keyword arguments, class
+receivers and instances with singleton methods. Ordinary setter calls
+can use a site. The assignment expression still returns its final argument.
 The inline caches work with either JIT setting.
 
 ## Storage and correctness
@@ -59,7 +60,7 @@ immutable method symbol. Two distinct classes can share a pair. A third
 entry replaces the older insertion. Collisions can increase misses.
 
 On a miss, ordinary dispatch runs first. A successful send can install a
-Ruby bytecode method only if the name cache still holds the matching
+bytecode method or generated accessor if the name cache still holds the matching
 resolution. Long names or deep ancestor searches that consumed extra
 instruction budget are ineligible. Native callbacks, built-ins and
 negative lookups never populate a site. Cached calls retain the usual
@@ -73,3 +74,24 @@ and after its sites warm up.
 Run `make build/tests/vm/sites && build/tests/vm/sites` for counter,
 invalidation, metering and bytecode round-trip checks. The broader
 `make test` target includes this test.
+
+## Short methods
+
+A site classifies the body of a fixed-arity method on a cold call. The
+interpreter can inline a simple return, field read or assignment, binary
+integer expression, or up to four consecutive arithmetic field updates.
+Mutable string literals, closures, optional arguments, nested sends and
+new fields take the ordinary path. The interpreter still checks the call
+depth, operand stack peak, parameter count and remaining work.
+
+An update such as `@x += dx` followed by `@y += @x` reads the new value
+of `@x`. The VM checks all operands and stages the changes before writing.
+On overflow, a type change, a missing field or a partial budget, it runs
+the original method from the beginning with no speculative writes.
+On a successful check, the interpreter polls for interruption at each
+bytecode and publishes each assignment at its original instruction.
+
+`inlined_calls` counts completed frame-free bytecode calls in both the
+interpreter and [portable loop compiler](jit.md). A generated accessor
+can hit a cache without incrementing that counter. Recompile C and C++
+hosts against the matching header because 0.5.0 extends `rn_Stats`.

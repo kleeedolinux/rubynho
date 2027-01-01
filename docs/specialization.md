@@ -27,6 +27,11 @@ prefix and resume normal dispatch. A store takes effect before the poll
 for the following discard. An interrupt reports the corresponding source
 line.
 
+A direct assignment statement such as `previous = current` can combine
+the local load, store and discard for any value type. The VM preserves
+the original stack requirement and the incremental GC write barrier.
+The store and discard contribute two specialized instructions.
+
 ## Observing specialization
 
 ```sh
