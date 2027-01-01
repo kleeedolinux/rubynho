@@ -1,0 +1,49 @@
+#include "object.h"
+
+bool obj_exception_method(RN_METHOD_ARGS)
+{
+    (void)block;
+    if (recv.type != RN_OBJECT) return false;
+    bool initialize = rn_name_is(name, "initialize");
+    bool message = rn_name_is(name, "message");
+    if (!initialize && !message && !rn_name_is(name, "to_s")) return false;
+
+    /* Use the original ancestry even if the script reassigns Exception. */
+    Class *klass = recv.as.instance->klass;
+    Class *base = klass;
+    while (base && base != L->exception_class) {
+        if (!rn_charge(L, 1)) return false;
+        base = base->super;
+    }
+    if (!base) return false;
+    if (argc > (initialize ? 1 : 0))
+        return rn_fail(L, RN_ARGUMENT, "wrong number of arguments");
+
+    if (message) {
+        /* A subclass may override to_s, which message must honor. */
+        String *to_s = rn_string(L, "to_s", 4);
+        if (!to_s) return false;
+        Class *owner;
+        Value method;
+        if (obj_lookup(L, recv, to_s, &owner, &method))
+            return obj_invoke(L, recv, owner, method, 0, NULL, rn_nil(), out);
+        if (L->status != RN_OK) return false;
+    }
+
+    String *key = rn_string(L, "@message", 8);
+    if (!key) return false;
+    if (initialize) {
+        *out = recv;
+        return rn_set_ivar(L, recv, key, argc ? argv[0] : rn_nil());
+    }
+
+    Value value;
+    if (!rn_get_ivar(L, recv, key, &value)) return false;
+    if (value.type == RN_NIL) {
+        if (!rn_charge(L, klass->name->len)) return false;
+        *out = rn_str(L, klass->name->data, klass->name->len);
+    }
+    else if (value.type == RN_STRING) *out = value;
+    else *out = rn_obj(RN_STRING, rn_format(L, value, false));
+    return out->type == RN_STRING;
+}
