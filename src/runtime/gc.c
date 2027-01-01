@@ -138,6 +138,7 @@ void rn_destroy_heap(rn_State *L)
 void rn_gc(rn_State *L)
 {
     if (!L || L->writing || L->initializing) return;
+    memset(L->dispatch, 0, sizeof L->dispatch);
     gc_values(L, L->stack, L->top);
     for (Frame *f = L->frame; f; f = f->prev) {
         mark(L, f->fn);

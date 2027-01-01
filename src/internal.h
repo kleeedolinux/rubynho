@@ -112,6 +112,14 @@ typedef struct Frame {
     struct Frame *prev;
 } Frame;
 
+/* Weak dispatch entries are valid only until the next collection or
+ * method-table/ancestor edit. No entry keeps a Ruby object alive. */
+typedef struct {
+    Class *klass, *owner;
+    String *name;
+    Value method;
+} DispatchEntry;
+
 struct rn_State {
     rn_Config config;
     rn_Stats stats;
@@ -133,6 +141,7 @@ struct rn_State {
     bool initializing, writing;
     Value pending_exception;
     size_t message_offset;
+    DispatchEntry dispatch[8];
 };
 
 /* Root: memory, GC, state, sandbox. NULL returned on error with L->status set.

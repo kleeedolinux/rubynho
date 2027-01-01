@@ -28,6 +28,10 @@ static inline bool num_small(Op op, int64_t x, int64_t y, Value *out)
         n = x * y;
         break;
 #endif
+    case OP_DIV: case OP_MOD:
+        if (x < 0 || y <= 0) return false;
+        n = op == OP_DIV ? x / y : x % y;
+        break;
     case OP_CASE_EQ:
     case OP_EQ: *out = rn_bool(x == y); return true;
     case OP_NE: *out = rn_bool(x != y); return true;

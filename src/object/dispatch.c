@@ -96,7 +96,18 @@ static bool dispatch_builtin(RN_METHOD_ARGS)
     switch (recv.type) {
     case RN_INTEGER: case RN_FLOAT: case RN_BIGINT: TRY(rn_numeric_method); break;
     case RN_STRING: case RN_SYMBOL: TRY(rn_string_method); break;
-    case RN_ARRAY: case RN_HASH: TRY(rn_collection_method); break;
+    case RN_ARRAY:
+        if (argc == 1 && argv[0].type == RN_INTEGER && rn_name_is(name, "[]")) {
+            *out = rn_array_get(recv.as.array, argv[0].as.i);
+            return true;
+        }
+        if (argc == 2 && argv[0].type == RN_INTEGER && rn_name_is(name, "[]=")) {
+            *out = argv[1];
+            return rn_array_set(L, recv.as.array, argv[0].as.i, *out);
+        }
+        TRY(rn_collection_method);
+        break;
+    case RN_HASH: TRY(rn_collection_method); break;
     case RN_CLASS:
         TRY(obj_construct);
         TRY(obj_accessor_method);

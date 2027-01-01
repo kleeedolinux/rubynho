@@ -66,7 +66,25 @@ bool obj_lookup(rn_State *L, Value recv, String *name, Class **owner, Value *met
         if (search(L, recv.as.klass, true, name, owner, method)) return true;
         if (L->status != RN_OK) return false;
     }
-    return search(L, klass, false, name, owner, method);
+    if (recv.type == RN_CLASS || !name->frozen ||
+        (recv.type == RN_OBJECT && recv.as.instance->singleton))
+        return search(L, klass, false, name, owner, method);
+
+    /* Only immutable names are candidates. Keep expensive ancestry walks
+     * on the metered path so a cache hit can never reduce their charge. */
+    DispatchEntry *cache = &L->dispatch[name->hash % (sizeof L->dispatch / sizeof *cache)];
+    if (cache->klass == klass && cache->name == name) {
+        if (!cache->owner) return false;
+        *owner = cache->owner;
+        *method = cache->method;
+        return true;
+    }
+    uint64_t budget = L->remaining;
+    bool found = search(L, klass, false, name, owner, method);
+    if (L->status == RN_OK && L->remaining == budget)
+        *cache = (DispatchEntry){klass, found ? *owner : NULL, name,
+                                 found ? *method : rn_nil()};
+    return found;
 }
 
 bool obj_invoke(rn_State *L, Value recv, Class *owner, Value method,
