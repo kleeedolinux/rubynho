@@ -118,14 +118,52 @@ static void game(void)
            longest[TRIALS/2], releases[TRIALS/2], total[TRIALS/2]);
 }
 
+/* Keep the array on the API stack. Measure the same live object graph
+ * after an explicit full collection and through a new incremental cycle. */
+static void heap(void)
+{
+    static const unsigned fields[] = {0, 1, 2, 4, 8, 9};
+    puts("16384 sprites, 32 units per step");
+    printf("%8s%15s%12s\n", "fields", "live bytes", "steps");
+    for (size_t row = 0; row < sizeof fields / sizeof *fields; ++row) {
+        rn_Config cfg = rn_default_config();
+        cfg.memory_limit = 64 * 1024 * 1024;
+        cfg.gc_step = WORK;
+        rn_State *L = rn_newstate(&cfg);
+        if (!L) exit(1);
+        char code[256];
+        unsigned n = fields[row];
+        int len = snprintf(code, sizeof code,
+                           "class Sprite; def initialize(i); %.*s; end; end; "
+                           "Array.new(16384) { |i| Sprite.new(i) }",
+                           n ? (int)(5 * n - 1) : 0,
+                           "@a=i;@b=i;@c=i;@d=i;@e=i;@f=i;@g=i;@h=i;@j=i");
+        if (len <= 0 || (size_t)len >= sizeof code || rn_eval(L, code) != RN_OK ||
+            rn_len(L, 1) != 16384) exit(1);
+        rn_gc(L);
+        size_t live = rn_stats(L).memory_used;
+        size_t steps = 1;
+        while (!rn_gcstep(L, WORK))
+            if (++steps > 100000) exit(1);
+        if (!rn_geti(L, 1, 16383) || rn_callmethod(L, "instance_variables", 0) != RN_OK ||
+            rn_len(L, -1) != n || rn_stats(L).gc_max_step > WORK) exit(1);
+        printf("%8u%15zu%12zu\n", n, live, steps);
+        rn_close(L);
+    }
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--heap")) {
+        heap();
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--game")) {
         game();
         return 0;
     }
     if (argc != 1) {
-        fputs("usage: pauses [--game]\n", stderr);
+        fputs("usage: pauses [--game|--heap]\n", stderr);
         return 2;
     }
     double longest[2][TRIALS], total[2][TRIALS];
