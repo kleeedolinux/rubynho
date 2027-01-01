@@ -93,6 +93,30 @@ int main(void)
         compare_modes(program, 1000000);
         compare_modes(program, 1500 + 7 * k);
     }
+    /* Keep the quotient live after the loop. Both counter and quotient
+     * comparisons may select an empty arm or a different arithmetic op. */
+    static const char *const quotient_arms[] = {
+        "s+=q; else; s-=q", "s-=q", "s+=i; else; s-=q", "s+=q; else; s+=limit"
+    };
+    for (size_t k = 0; k < 144; ++k) {
+        char program[256];
+        int len = snprintf(program, sizeof program,
+            "s=1; i=-143; d=%d; limit=2; while i<325; q=i/d; "
+            "if %s %s limit; %s; end; i+=2; end; s*1000+q",
+            (k / 48 == 1) ? -7 : (k / 48 == 2) ? 3 : 9,
+            k / 24 % 2 ? "q" : "i", comparisons[k % 6], quotient_arms[k / 6 % 4]);
+        if (len < 0 || (size_t)len >= sizeof program) return EXIT_FAILURE;
+        compare_modes(program, 50000);
+        compare_modes(program, 1800 + 9 * k);
+    }
+    /* Divisors, comparison targets and strides that depend on the result
+     * must remain live inputs, even if a single arm changes them. */
+    compare_modes("i=0; s=1; while i<500; q=i/s; if i<400; s+=q; end; i+=1; end; s+q", 50000);
+    compare_modes("i=0; s=1; while i<500; q=i/7; if i<s; s+=q; else; s-=q; end; "
+                  "i+=1; end; s+q", 50000);
+    compare_modes("i=0; s=1; while i<500; q=i/7; if i>60; s+=q; end; i+=s; end; s+q", 50000);
+    compare_modes("i=0; s=9223372036854775000; while i<500; q=i/5; if i>20; "
+                  "s+=q; end; i+=1; end; s%256+q", 50000);
     compare_modes("i=0; s=500; while i<s; if i%3==0; s-=1; else; s-=2; end; i+=1; end; i", 50000);
     compare_modes("i=0; s=1; while i<500; if i%101==100; s+=1; end; i+=s; end; i", 50000);
     compare_modes("i=0; s=9223372036854775707; while i<500; if i%2==0; "

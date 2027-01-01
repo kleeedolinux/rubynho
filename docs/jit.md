@@ -4,9 +4,11 @@ Rubynho starts in the bytecode VM. The default JIT translates hot integer
 loops into a compact sequence of checked operations. A portable C evaluator
 runs this sequence and fuses simple counter loops with optional additive
 reductions. It also recognizes sums and differences selected by comparing
-a remainder or bit mask with a constant. The bound, stride and filter must
-stay fixed. Each arm retains its own work charge. No executable memory is
-needed in this mode.
+the counter, a floor quotient, a remainder or a bit mask with a fixed
+value. Both arms must leave the bound, stride, divisor and comparison
+target unchanged. The last completed quotient remains visible after the
+loop. Each arm retains its own work charge. No executable memory is needed
+in this mode.
 
 The optional native backend emits machine code on little-endian LP64
 AArch64 and x86-64 systems running macOS or Linux. The host must explicitly
