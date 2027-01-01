@@ -4,7 +4,7 @@ Rubynho is an embeddable Ruby runtime written in C11. It has its own lexer,
 compiler, bytecode VM, garbage collector and loop JIT. The library builds
 without Ruby, mruby, Lua, LLVM or a package manager.
 
-**0.6.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
+**0.7.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
 library deliberately leaves host I/O and process control to the embedder.
 
 ## Run Ruby
@@ -38,6 +38,53 @@ Choose a new output path. The CLI refuses to overwrite existing files.
 checks the format, checksum and instruction structure. It cannot establish
 who produced an image. See the [CLI guide](docs/cli-bytecode.md) and the
 [C API and format](docs/bytecode.md).
+
+## Binary size
+
+The [minimal C host](examples/minimal.c) takes **314.7 KiB** with Ruby
+source support. The [bytecode host](examples/precompiled.c) takes
+**264.7 KiB** including its precompiled script. Each links the compact
+static library, opens a state, runs `6 * 7`, checks the integer result and
+closes the state. Both run without the CLI or host I/O callbacks.
+
+These are complete file sizes in bytes for Rubynho 0.7.0 on macOS 26.6
+arm64 with Apple Clang 21.0.0. Each row links the same object files twice.
+The second link discards unused code. Each pair of columns shows
+the separate effect of removing symbols with `strip`.
+
+| Minimal executable | Normal link | After `strip` | With `-dead_strip` | With `-dead_strip` and `strip` |
+| --- | ---: | ---: | ---: | ---: |
+| Ruby source | 357,240 | 339,552 | 338,496 | **322,280** |
+| Embedded bytecode | 357,912 | 339,688 | 283,600 | **271,064** |
+
+The compact library uses `-Os -DRN_NO_NATIVE_JIT -DRN_STACK_MAX=256`
+and retains the portable JIT. Both hosts and their library use
+`-ffunction-sections -fdata-sections`. The linker flag is `-Wl,-dead_strip` on macOS and
+`-Wl,--gc-sections` on Linux. On this Mac, `nm` confirmed that the
+bytecode host retained `rn_loadbytecode` and `rn_pcall` while dropping
+`rn_compile` and `lex_next`. Only load trusted bytecode.
+
+| CLI executable | Before strip | After strip |
+| --- | ---: | ---: |
+| Default features, `-Os` | 375,464 | 357,232 (348.9 KiB) |
+| Compact, `-Os` | 375,192 | 356,976 (348.6 KiB) |
+
+```sh
+make -j4 size-minimal    # build, run and measure the two minimal hosts
+make -j4 sizes           # also measure CLI, callback example and archive
+make -j4 size-lto        # optional link-time optimization with -flto
+```
+
+Adding `-flto` to the compact build with both stripping steps produced
+**316,920 bytes (309.5 KiB)** for source and **250,712 bytes (244.8 KiB)**
+for bytecode. The compact CLI in 0.6.0 measured 340,304 bytes (332.3 KiB)
+after `strip` on the same machine.
+
+The commands write separate builds under `build/sizes/`. Results vary
+with the compiler, linker, platform alignment and the API calls used by
+the host. File sizes exclude shared system libraries and runtime memory.
+The archive includes unlinked object files and has a different size
+from the final executable.
 
 ## Embed in C
 
@@ -146,8 +193,17 @@ build/rubynho --steps 10000 --memory 131072 --output 256 --depth 16 \
 Guests cannot use Ruby rescue to reset resource limits. The host can
 request cooperative cancellation with `rn_interrupt`. Registered C functions
 are trusted capabilities. VM quotas do not bound callback time, total process
-memory or wall-clock time. For hostile programs, use a separate process with
-OS limits. See [sandbox guarantees and limitations](docs/sandbox.md).
+memory or wall-clock time. For untrusted programs, use a separate process
+with minimal OS permissions. The optional [worker](docs/sandbox.md#run-a-script-in-a-separate-process)
+limits CPU time and applies a deadline even when a pipe stalls. Linux
+also enforces a system call allowlist and an address-space limit. Review
+the [sandbox guarantees and limitations](docs/sandbox.md) before deployment.
+
+```sh
+make worker
+printf 'puts 6 * 7\n' | build/worker/rubynho-worker --timeout-ms 500
+# 42
+```
 
 ## Execution and memory
 
@@ -175,8 +231,9 @@ Native code pages transition from writable to executable.
 Compile with `-DRN_NO_NATIVE_JIT` to omit executable mappings.
 
 The non-moving mark-and-sweep collector traces cycles without recursion.
-Automatic full collections recycle storage for arrays of up to eight
-elements by capacity. These arrays and short strings share one bounded
+Automatic full collections and configured incremental sweeps recycle
+storage for arrays of up to eight elements by capacity. These arrays and
+short strings share one bounded
 allowance within the state memory limit.
 Methods with no captured locals use the VM stack. The default stack holds
 2,048 values. `make tiny` produces a size-optimized build in `build/tiny`
@@ -192,7 +249,7 @@ Ruby 4 examples include leading logical operators, `rfind`, string strip
 selectors, `Math.log1p` and `Math.expm1`.
 
 [Pattern matching](docs/patterns.md) supports nested arrays and hashes,
-middle splats, find patterns, pinned expressions, guards and custom objects
+middle splats, find patterns, quoted hash labels, pins, guards and objects
 that implement `deconstruct` or `deconstruct_keys`.
 
 ```ruby
@@ -215,14 +272,14 @@ covers user definitions, accessors, aliases, mixins and singleton methods.
 Built-in C handlers are absent from method lists. Explicit visibility
 directives remain unsupported.
 
-The [compatibility suite](tests/compat/README.md) checks 160 selected scripts
+The [compatibility suite](tests/compat/README.md) checks 165 selected scripts
 against outputs verified with CRuby 4.0.10. This is a regression suite.
 It does not establish full Ruby 4 conformance. `RUBY_ENGINE` reports
 `rubynho`, `RUBY_ENGINE_VERSION` reports the runtime release, and
 `RUBY_VERSION` describes the language target.
 
-Known gaps include regular expressions, complete Unicode handling, quoted
-pattern labels and full reflection. Some argument forwarding, exception,
+Known gaps include regular expressions, complete Unicode handling
+and full reflection. Some argument forwarding, exception,
 pattern deconstruction and Enumerator behavior also differs. The standard
 library, gems and the CRuby extension ABI are unavailable. There is no
 native extension loader or guest `require`.
@@ -238,6 +295,7 @@ native extension loader or guest `require`.
 | `make bench-pauses` | Measure the longest collector call and total collection time |
 | `make bench-host` | Compare C method calls by name and by a reusable Symbol |
 | `make bench-literals` | Measure small array allocations at fixed and varying capacities |
+| `make test-worker` | Process limits, blocked input and output deadlines, Linux system call filter |
 | `make watchdog` | POSIX thread cancellation and VM recovery |
 | `RUBY4=/path/to/ruby make compat` | Recheck expected outputs using an installed Ruby 4 interpreter |
 | `RUBY4=/path/to/ruby python3 tests/compat/patterns.py` | Compare 2,000 generated patterns in two execution modes |
