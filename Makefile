@@ -42,6 +42,9 @@ compat: all
 	sh tests/compat/run.sh $(CLI) --strict
 bench: all
 	sh bench/run.sh $(CLI)
+.PHONY: check-benchmarks
+check-benchmarks: all
+	sh tests/benchmarks.sh $(CLI)
 .PHONY: bench-bytecode
 bench-bytecode: all
 	sh bench/bytecode.sh $(CLI)
@@ -49,6 +52,14 @@ bench-bytecode: all
 bench-embedded: $(BUILD)/bench/embedded.o $(LIB)
 	$(CC) $(LDFLAGS) -o $(BUILD)/bench/embedded $^ $(LDLIBS)
 	sh bench/run.sh --embedded $(BUILD)/bench/embedded
+.PHONY: bench-paired
+MRUBY_CONFIG ?= mruby-config
+bench-paired: $(LIB)
+	@mkdir -p $(BUILD)/bench
+	$(CC) -Iinclude $$("$(MRUBY_CONFIG)" --cflags) $(CFLAGS) -std=c11 \
+		bench/paired.c $(LIB) $(LDFLAGS) $$("$(MRUBY_CONFIG)" --ldflags) \
+		$$("$(MRUBY_CONFIG)" --libs) -o $(BUILD)/bench/paired
+	sh bench/run.sh --paired $(BUILD)/bench/paired
 .PHONY: bench-pauses bench-host bench-literals
 bench-pauses bench-host bench-literals: bench-%: $(BUILD)/bench/%.o $(LIB)
 	$(CC) $(LDFLAGS) -o $(BUILD)/bench/$* $^ $(LDLIBS)

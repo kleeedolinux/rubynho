@@ -4,6 +4,14 @@ set -eu
 exe=${1:-build/rubynho}
 repeats=${REPEATS:-5}
 here=$(dirname "$0")
+if [ "$exe" = --paired ]; then
+    host=${2:?missing paired benchmark host}
+    printf 'Median CPU time after compilation, 21 alternating pairs, microseconds\n'
+    printf '%-14s%14s%14s\n' workload mruby Rubynho
+    benchmark() { "$host" "$1" "$2" < "$here/$1.rb"; }
+    . "$here/workloads.sh"
+    exit 0
+fi
 if [ "$exe" = --embedded ]; then
     host=${2:?missing benchmark host}
     printf 'Median CPU time for rn_pcall in microseconds, 21 trials, default JIT\n'

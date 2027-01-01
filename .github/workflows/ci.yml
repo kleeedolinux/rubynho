@@ -23,6 +23,6 @@ jobs:
         env:
           UBSAN_OPTIONS: halt_on_error=1
       - if: matrix.target == 'test'
-        run: make CC=clang tiny amalgamation watchdog userdata test-worker sizes compat-bytecode
+        run: make CC=clang check-benchmarks tiny amalgamation watchdog userdata test-worker sizes compat-bytecode
       - if: matrix.target == 'sanitize' && matrix.os == 'ubuntu-latest'
         run: make CC=clang stress
