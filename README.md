@@ -4,7 +4,7 @@ Rubynho is an embeddable Ruby runtime written in C11. It has its own lexer,
 compiler, bytecode VM, garbage collector and loop JIT. The library builds
 without Ruby, mruby, Lua, LLVM or a package manager.
 
-**0.4.0 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
+**0.4.1 is experimental.** Rubynho targets a subset of Ruby 4.0. The core
 library deliberately leaves host I/O and process control to the embedder.
 
 ## Run Ruby
@@ -143,8 +143,10 @@ Caches belong to each state. Saved code contains no machine pointers,
 warmed caches or executable pages.
 
 The [JIT](docs/jit.md) checks input types, arithmetic overflow and the
-remaining instruction budget. Native code pages transition from writable
-to executable. Compile with `-DRN_NO_NATIVE_JIT` to omit executable mappings.
+remaining instruction budget. Signed integer division uses Ruby's floor
+rounding and returns to the interpreter for zero divisors and overflow.
+Native code pages transition from writable to executable.
+Compile with `-DRN_NO_NATIVE_JIT` to omit executable mappings.
 
 The non-moving mark-and-sweep collector traces cycles without recursion.
 It can reuse storage for short-lived arrays within the state memory limit.
@@ -182,9 +184,9 @@ It does not establish full Ruby 4 conformance. `RUBY_ENGINE` reports
 
 Known gaps include regular expressions, complete Unicode handling, quoted
 pattern labels and reflection. Some argument forwarding, exception,
-pattern deconstruction and Enumerator behavior also differs. The standard library, gems and the CRuby
-extension ABI are unavailable. There is no native extension loader or guest
-`require`.
+pattern deconstruction and Enumerator behavior also differs. The standard
+library, gems and the CRuby extension ABI are unavailable. There is no
+native extension loader or guest `require`.
 
 ## Verify and measure
 
@@ -200,6 +202,7 @@ extension ABI are unavailable. There is no native extension loader or guest
 | `RUBY4=/path/to/ruby python3 tests/compat/patterns.py` | Compare 2,000 generated patterns in two execution modes |
 | `RN_COMPAT_NATIVE=1 make compat` | Compare native-enabled execution with the interpreter |
 | `NATIVE=1 make bench` | Compare all execution modes and an optional mruby executable |
+| `PAIR_MRUBY=/path/to/mruby REPEATS=21 make bench` | Alternate mruby and Rubynho using their default settings |
 | `BASELINE=/path/to/old/rubynho make bench` | Alternate two builds on the same inputs with default JIT settings |
 
 The [benchmark guide](bench/README.md) explains checksums, timing and how
@@ -207,11 +210,13 @@ to supply a reference executable. Results depend strongly on the workload.
 
 ### Measured on macOS arm64
 
-In [21 paired trials per build](bench/README.md#paired-measurements-for-040)
-against 0.3.0, the array loop took **45.1% less time** and the eight-field
-sprite took **24.3% less**. Division took 4.2% longer. All 11 workloads
-preserved their checksums and instruction counts. These timings include
-process startup and vary with system load.
+In [21 paired trials per engine](bench/README.md#rubynho-041-and-mruby-340),
+Rubynho 0.4.1 finished startup and four compiled loops sooner than mruby
+3.4.0. Median elapsed time for the array loop was **6.43 ms** with Rubynho
+and **37.25 ms** with mruby. Signed division took **46.54 ms** and
+**145.78 ms** respectively. mruby finished the other six workloads sooner,
+including method dispatch, string processing and array allocation.
+These timings include process startup and vary with system load.
 
 A fresh state used 47,419 tracked bytes. The compact build completed the
 100,000-array workload under a 32 KiB VM limit, peaking at 28,726 tracked
@@ -219,7 +224,5 @@ bytes. The counts exclude host and OS overhead. Use
 [`make bench-pauses`](bench/README.md#scheduling-and-pauses) to measure the
 longest collector call and total collection time on the target machine.
 
-The earlier [mruby 3.4.0 comparison](bench/README.md#sample-measurements-for-010)
-used Rubynho 0.1.0. That build ran integer and branch loops faster than
-mruby. mruby was faster on recursion, dispatch, arrays, allocation and
-strings. The 0.4.0 results above compare Rubynho versions only.
+The [0.4.0 measurements](bench/README.md#paired-measurements-for-040)
+also track array loops and eight-field sprite updates against 0.3.0.
