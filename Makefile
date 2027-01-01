@@ -42,6 +42,10 @@ compat: all
 	sh tests/compat/run.sh $(CLI) --strict
 bench: all
 	sh bench/run.sh $(CLI)
+.PHONY: bench-embedded
+bench-embedded: $(BUILD)/bench/embedded.o $(LIB)
+	$(CC) $(LDFLAGS) -o $(BUILD)/bench/embedded $^ $(LDLIBS)
+	sh bench/run.sh --embedded $(BUILD)/bench/embedded
 .PHONY: bench-pauses bench-host bench-literals
 bench-pauses bench-host bench-literals: bench-%: $(BUILD)/bench/%.o $(LIB)
 	$(CC) $(LDFLAGS) -o $(BUILD)/bench/$* $^ $(LDLIBS)

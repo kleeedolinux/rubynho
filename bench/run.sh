@@ -1,9 +1,17 @@
 #!/bin/sh
-# Timings include process startup, compilation and VM teardown.
+# Process timings include startup, compilation and VM teardown.
 set -eu
 exe=${1:-build/rubynho}
 repeats=${REPEATS:-5}
 here=$(dirname "$0")
+if [ "$exe" = --embedded ]; then
+    host=${2:?missing benchmark host}
+    printf 'Median CPU time for rn_pcall in microseconds, 21 trials, default JIT\n'
+    printf '%-14s%12s%16s%14s\n' workload us work_units jit_entries
+    benchmark() { "$host" "$1" "$2" < "$here/$1.rb"; }
+    . "$here/workloads.sh"
+    exit 0
+fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/rubynho-bench.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 ${CC:-cc} -O2 -std=c11 "$here/time.c" -o "$tmp/time"
@@ -79,17 +87,7 @@ benchmark() {
     printf '\n'
 }
 
-benchmark startup 42
-benchmark integers 4499998500000
-benchmark branches 734997550000
-benchmark recursion 46368
-benchmark dispatch 750000
-benchmark arrays 79897432896
-benchmark gc 5000050000
-benchmark strings 588890
-benchmark polymorphic 375000
-benchmark fields 1250000
-benchmark division 35713785715
+. "$here/workloads.sh"
 if [ -z "${BASELINE:-}" ] && [ -z "${PAIR_MRUBY:-}" ]; then
     printf '%s\n' '* Requested JIT backend was not entered during an untimed check.'
 fi
