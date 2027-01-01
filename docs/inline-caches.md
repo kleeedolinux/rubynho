@@ -87,6 +87,12 @@ Mutable string literals, closures, optional arguments, nested sends and
 new fields take the ordinary path. The interpreter still checks the call
 depth, operand stack peak, parameter count and remaining work.
 
+An integer comparison can also select a simple return without creating
+a frame. For example, the base case of a recursive method can return
+an argument immediately. The VM checks the selected path, charges only
+its executed instructions and uses the original source lines for errors.
+If the selected arm requires a call or allocation, the method runs normally.
+
 An update such as `@x += dx` followed by `@y += @x` reads the new value
 of `@x`. The VM checks all operands and stages the changes before writing.
 On overflow, a type change, a missing field or a partial budget, it runs

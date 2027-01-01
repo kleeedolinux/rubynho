@@ -224,6 +224,7 @@ static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other, JInlin
                     break;
                 }
                 if (ins.flags || method.type != RN_FUNCTION || !site->plan ||
+                    (site->plan & RN_CONDITIONAL) ||
                     site->arity != ins.b) return false;
                 fn = method.as.fn;
                 ++ctx->methods;

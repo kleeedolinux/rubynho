@@ -6,6 +6,10 @@
  * on invalidation, so the first unfilled pair terminates a search. */
 enum { RN_SITE_PROBES = 4 };
 
+/* A conditional return covers only part of the method. The loop compiler
+ * cannot lower the unchecked remainder as a straight-line leaf. */
+enum { RN_CONDITIONAL = 128 };
+
 static inline CallSite *rn_site_pair(rn_State *L, const Function *fn, size_t pc)
 {
     enum { count = sizeof L->sites / sizeof *L->sites };

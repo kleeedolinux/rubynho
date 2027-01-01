@@ -4,6 +4,7 @@
 
 enum { LEAF_NONE, LEAF_READ, LEAF_WRITE, LEAF_BINARY, LEAF_UPDATES };
 enum { MAX_UPDATES = 4 };
+enum { FALLTHROUGH = 1, TAKEN = 2 };
 
 static bool field_key(const Function *fn, const Insn *op)
 {
@@ -37,17 +38,58 @@ static bool leaf_expression(const Function *fn, const Insn *ops)
     }
 }
 
+/* The other side of the comparison may contain arbitrary bytecode. */
+static bool immediate_return(const Function *fn, size_t pc)
+{
+    if (pc >= fn->count - 1) return false;
+    const Insn *ops = fn->code;
+    if (ops[pc].flags || ops[pc].b || !leaf_input(fn, ops + pc)) return false;
+    ++pc;
+    if (ops[pc].op == OP_JUMP) {
+        if (ops[pc].flags || ops[pc].b || ops[pc].a <= pc || ops[pc].a >= fn->count)
+            return false;
+        pc = ops[pc].a;
+    }
+    return ops[pc].op == OP_RETURN && !ops[pc].flags && !ops[pc].b;
+}
+
+static unsigned conditional_plan(const Function *fn)
+{
+    const Insn *ops = fn->code;
+    size_t start = 0;
+    /* Postfix "return value if condition" jumps over the return first. */
+    if (ops->op == OP_JUMP) {
+        if (ops->flags || ops->b || !ops->a) return LEAF_NONE;
+        start = ops->a;
+    }
+    if (start > fn->count - 4) return LEAF_NONE;
+    ops += start;
+    for (unsigned i = 0; i < 4; ++i)
+        if (ops[i].flags || ops[i].b) return LEAF_NONE;
+    if ((ops[3].op != OP_JUMP_FALSE && ops[3].op != OP_JUMP_TRUE) ||
+        ops[3].a >= fn->count || ops[2].op < OP_EQ || ops[2].op > OP_GE ||
+        !leaf_input(fn, ops) || !leaf_input(fn, ops + 1)) return LEAF_NONE;
+    unsigned paths = immediate_return(fn, start + 4) ? FALLTHROUGH : 0;
+    if (immediate_return(fn, ops[3].a)) paths |= TAKEN;
+    return paths ? RN_CONDITIONAL | paths : LEAF_NONE;
+}
+
 /* Classify a fixed, allocation-free bytecode sequence once per cold site.
  * The original function stays immutable and is still used on every miss. */
 static unsigned leaf_plan(const Function *fn)
 {
     const Insn *ops = fn->code;
     size_t n = fn->count;
-    if (!ops || (fn->const_count && !fn->constants) || n < 2 || n > MAX_UPDATES * 5 ||
+    if (!ops || (fn->const_count && !fn->constants) || n < 2 ||
         ops[n - 1].op != OP_RETURN || fn->block || fn->captures || fn->has_rest ||
         fn->keywords || fn->reject_keywords || fn->keyword_required || fn->post_count ||
         fn->locals != fn->arity || fn->min_arity != fn->arity || fn->arity > UINT16_MAX)
         return LEAF_NONE;
+    if (n >= 6) {
+        unsigned plan = conditional_plan(fn);
+        if (plan) return plan;
+    }
+    if (n > MAX_UPDATES * 5) return LEAF_NONE;
     for (size_t i = 0; i < n; ++i)
         if (ops[i].flags || ops[i].b) return LEAF_NONE;
     if (n == 2 && leaf_input(fn, ops)) return LEAF_READ;
@@ -76,7 +118,7 @@ void rn_site_fill(rn_State *L, const Function *fn, size_t pc,
     if (method.type == RN_FUNCTION && method.as.fn) {
         site.plan = (uint8_t)leaf_plan(method.as.fn);
         site.arity = (uint16_t)method.as.fn->arity;
-        site.peak = site.plan == LEAF_UPDATES || site.plan == LEAF_BINARY ? 2 : 1;
+        site.peak = site.plan == LEAF_READ || site.plan == LEAF_WRITE ? 1 : 2;
     } else if ((method.type != RN_SYMBOL && method.type != RN_STRING) || !method.as.str) {
         return;
     }
@@ -122,15 +164,57 @@ static const Value *leaf_load(rn_State *L, const Function *fn, const Insn *op,
     }
 }
 
-static bool leaf_interrupt(rn_State *L, Function *fn, size_t pc)
+static bool leaf_interrupt(rn_State *L, Function *fn, size_t pc, size_t spent)
 {
     Frame interrupted = {.fn = fn, .line = fn->code[pc].line, .prev = L->frame};
     L->frame = &interrupted;
-    L->remaining -= pc;
-    L->stats.instructions += pc;
+    L->remaining -= spent;
+    L->stats.instructions += spent;
     rn_fail(L, RN_LIMIT, "execution interrupted");
     L->frame = interrupted.prev;
     return false;
+}
+
+static bool conditional_return(rn_State *L, const CallSite *site,
+                               const Value *receiver, Value *out)
+{
+    Function *fn = site->entry.method.as.fn;
+    const Insn *ops = fn->code;
+    size_t start = ops[0].op == OP_JUMP ? ops[0].a : 0;
+    const Insn *test = ops + start;
+    const Value *x = leaf_load(L, fn, test, receiver, NULL, 0);
+    if (!x || x->type != RN_INTEGER) return false;
+    const Value *y = leaf_load(L, fn, test + 1, receiver, NULL, 0);
+    Value result;
+    if (!y || y->type != RN_INTEGER ||
+        !num_small((Op)test[2].op, x->as.i, y->as.i, &result) ||
+        result.type != RN_BOOL) return false;
+    bool taken = result.as.boolean == (test[3].op == OP_JUMP_TRUE);
+    if (!(site->plan & (taken ? TAKEN : FALLTHROUGH))) return false;
+    size_t pc = taken ? test[3].a : start + 4;
+    const Value *value = leaf_load(L, fn, ops + pc, receiver, NULL, 0);
+    if (!value) return false;
+    bool jumps = ops[pc + 1].op == OP_JUMP;
+    size_t prefix = start != 0;
+    size_t count = prefix + 6 + jumps;
+    if (L->remaining < count) return false;
+    for (size_t i = 0; i < count; ++i) {
+        if (atomic_load_explicit(&L->interrupted, memory_order_relaxed)) {
+            /* Translate executed instruction count to the original line,
+             * accounting for both the prefix and the skipped branch. */
+            size_t at;
+            if (i < prefix) at = 0;
+            else if (i < prefix + 4) at = start + i - prefix;
+            else if (i < prefix + 6) at = pc + (i - prefix - 4);
+            else at = ops[pc + 1].a;
+            return leaf_interrupt(L, fn, at, i);
+        }
+    }
+    L->remaining -= count;
+    L->stats.instructions += count;
+    ++L->stats.inlined_calls;
+    *out = *value;
+    return true;
 }
 
 /* False with RN_OK falls back to the ordinary invocation. Check the whole
@@ -141,9 +225,11 @@ bool rn_vm_leaf(rn_State *L, const CallSite *site, const Value *receiver, Value 
     Function *fn = site->entry.method.as.fn;
     const Insn *ops = fn->code;
     size_t count = fn->count;
-    if (L->depth >= L->config.call_limit || L->remaining < count ||
+    if (L->depth >= L->config.call_limit ||
         L->stats.memory_used >= L->gc_threshold ||
         (size_t)site->arity + site->peak > RN_STACK_MAX - L->top) return false;
+    if (site->plan & RN_CONDITIONAL) return conditional_return(L, site, receiver, out);
+    if (L->remaining < count) return false;
     Pending writes[MAX_UPDATES];
     Value result = rn_nil();
     if (site->plan == LEAF_READ || site->plan == LEAF_WRITE) {
@@ -176,7 +262,7 @@ bool rn_vm_leaf(rn_State *L, const CallSite *site, const Value *receiver, Value 
     size_t stored = 0;
     for (size_t i = 0; i < count; ++i) {
         if (atomic_load_explicit(&L->interrupted, memory_order_relaxed))
-            return leaf_interrupt(L, fn, i);
+            return leaf_interrupt(L, fn, i, i);
         if (i == next) {
             Value *slot = writes[stored].slot;
             rn_gc_preserve(L, *slot);

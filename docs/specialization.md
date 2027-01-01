@@ -15,6 +15,10 @@ in the same dispatch.
 | `sum += i` as a statement | Store the result and discard the expression value |
 | `if i < limit` | Consume the boolean and select the next instruction |
 
+For a call like `step(n - 1)`, loading `self` can also compute the integer
+argument. The VM reserves the original three stack slots before combining
+the loads and arithmetic. The send still checks the current method.
+
 The checks cover operand types, local and constant indices, lexical depth,
 flags, instruction bounds and the original stack peak. Signed division
 and remainder use Ruby's floor convention. Overflow, division by zero

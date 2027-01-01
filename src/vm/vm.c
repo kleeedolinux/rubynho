@@ -102,7 +102,27 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
         case OP_NIL: result = rn_nil(); goto push;
         case OP_FALSE: result = rn_bool(false); goto push;
         case OP_TRUE: result = rn_bool(true); goto push;
-        case OP_SELF: result = f->self; goto push;
+        case OP_SELF: {
+            /* A call such as step(n - 1) first pushes self and then an
+             * integer argument. Reserve space for both original operands. */
+            const Insn *arg = fn->code + pc;
+            if (fn->count - pc >= 3 && arg->op == OP_GET_LOCAL &&
+                !arg->b && !arg->flags && arg->a < fn->locals &&
+                top <= RN_STACK_MAX - 3 && L->remaining >= 3 &&
+                L->stats.memory_used < L->gc_threshold) {
+                result = locals[arg->a];
+                if (result.type == RN_INTEGER && integer_pair(fn, locals, pc + 1, &result)) {
+                    if (!special_group(L, f, arg, 3, NULL, result)) return false;
+                    stack[top] = f->self;
+                    stack[top + 1] = result;
+                    L->top = top + 2;
+                    pc += 3;
+                    continue;
+                }
+            }
+            result = f->self;
+            goto push;
+        }
         case OP_GET_BLOCK: result = f->block; goto push;
         case OP_CONST:
             if (ins.a >= fn->const_count) return rn_vm_bad(L);
