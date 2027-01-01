@@ -25,6 +25,7 @@ static void usage(rn_Config config)
          "  --memory N      Limit VM allocation in bytes\n"
          "  --output N      Limit program output in bytes\n"
          "  --depth N       Limit call depth\n"
+         "  --gc-step N     Incremental collection work per VM safe point\n"
          "  --stats         Print VM statistics to stderr\n"
          "  -v, --version   Print version\n"
          "  -h, --help      Print this help");
@@ -165,6 +166,7 @@ int main(int argc, char **argv)
 
     config.write = write_stdout;
     if (opt.steps) config.instruction_limit = opt.steps;
+    config.gc_step = opt.gc_step;
     if (opt.memory) config.memory_limit = opt.memory;
     if (opt.output) config.output_limit = opt.output;
     if (opt.depth) config.call_limit = (unsigned)opt.depth;

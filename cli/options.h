@@ -13,7 +13,7 @@ typedef struct {
     const char *compile_to;
     int first_arg;
     uint64_t steps;
-    size_t memory, output, depth;
+    size_t memory, output, depth, gc_step;
 } Options;
 
 /* Zero means invalid. Reject signs, whitespace and overflow before conversion. */
@@ -44,6 +44,7 @@ static int parse_options(Options *opt, int argc, char **argv)
         else if (strcmp(arg, "--no-jit") == 0) opt->jit = 0;
         else if (strcmp(arg, "--native-jit") == 0) opt->jit = 2;
         else if (strcmp(arg, "--steps") == 0 || strcmp(arg, "--memory") == 0 ||
+                 strcmp(arg, "--gc-step") == 0 ||
                  strcmp(arg, "--output") == 0 || strcmp(arg, "--depth") == 0) {
             bool steps = strcmp(arg, "--steps") == 0;
             uintmax_t limit = steps ? UINT64_MAX : SIZE_MAX;
@@ -55,6 +56,7 @@ static int parse_options(Options *opt, int argc, char **argv)
             if (steps) opt->steps = (uint64_t)n;
             else if (strcmp(arg, "--output") == 0) opt->output = (size_t)n;
             else if (strcmp(arg, "--depth") == 0) opt->depth = (size_t)n;
+            else if (strcmp(arg, "--gc-step") == 0) opt->gc_step = (size_t)n;
             else opt->memory = (size_t)n;
         } else if (strcmp(arg, "--compile") == 0 || strcmp(arg, "--bytecode") == 0) {
             if (opt->compile_to) {

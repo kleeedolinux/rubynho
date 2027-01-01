@@ -34,4 +34,8 @@ here=$(dirname "$0")
 . "$here/valid.sh"
 . "$here/errors.sh"
 . "$here/bytecode.sh"
+reject "$exe" --gc-step 0
+reject "$exe" --gc-step garbage
+expect 2000 "$exe" --gc-step 4 --stats -e 'i = 0; while i < 2000; a = [i]; i += 1; end; puts i' 2>"$tmp/gc"
+grep -Eq 'gc_steps=[1-9][0-9]* gc_max_step=4 ' "$tmp/gc" || fail "incremental GC did not run"
 printf '%s\n' 'CLI tests passed'
