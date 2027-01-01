@@ -1,0 +1,285 @@
+#include "internal.h"
+#include "trace.h"
+
+enum { J_HOT = 32, J_CACHE = 8, J_BATCH = 65536, J_LENGTH = 128 };
+
+_Static_assert(J_LENGTH <= UINT8_MAX, "path cost must fit in a byte");
+
+typedef struct JLoop {
+    size_t header, tail;
+    unsigned hits;
+    bool tried_native;
+    JTrace trace, *other;
+    JNative native;
+    struct JLoop *next;
+} JLoop;
+
+static int map_local(JTrace *t, uint32_t local)
+{
+    for (unsigned i = 0; i < t->nlocals; ++i)
+        if (t->local[i] == local) return (int)i;
+    if (t->nlocals == J_LOCALS) return -1;
+    t->local[t->nlocals] = local;
+    return t->nlocals++;
+}
+
+static int map_constant(JTrace *t, int64_t value)
+{
+    for (unsigned i = 0; i < t->nconstants; ++i)
+        if (t->constants[i] == value) return (int)(J_LOCALS + i);
+    if (t->nconstants == J_CONST) return -1;
+    t->constants[t->nconstants] = value;
+    return J_LOCALS + t->nconstants++;
+}
+
+static uint8_t invert(uint8_t op)
+{
+    switch (op) {
+    case OP_LT: return OP_GE;
+    case OP_LE: return OP_GT;
+    case OP_GT: return OP_LE;
+    case OP_GE: return OP_LT;
+    case OP_EQ: return OP_NE;
+    default: return OP_EQ;
+    }
+}
+
+/* Symbolically execute one path through a lap. A stack value identifies a
+ * slot whose contents survive until commit, even after a local is rebound. */
+static bool lower(const Function *fn, JLoop *loop, JTrace *t, bool other)
+{
+    t->cost = 1; /* The backedge itself. */
+    uint8_t stack[J_SLOTS], temp = J_TEMP;
+    unsigned sp = 0;
+    for (size_t pc = loop->header; pc < loop->tail; ++pc) {
+        Insn ins = fn->code[pc];
+        ++t->cost;
+        if (ins.flags || t->nops == J_MAX_OPS || sp >= J_SLOTS) return false;
+        switch (ins.op) {
+        case OP_JUMP:
+            if (ins.b || ins.a <= pc || ins.a > loop->tail) return false;
+            pc = ins.a - 1;
+            break;
+        case OP_NIL:
+            /* An omitted else produces nil when the if result is discarded. */
+            if (++pc >= loop->tail || fn->code[pc].op != OP_POP ||
+                fn->code[pc].flags) return false;
+            ++t->cost;
+            break;
+        case OP_CONST: {
+            if (ins.a >= fn->const_count || fn->constants[ins.a].type != RN_INTEGER)
+                return false;
+            int slot = map_constant(t, fn->constants[ins.a].as.i);
+            if (slot < 0) return false;
+            stack[sp++] = (uint8_t)slot;
+            break;
+        }
+        case OP_GET_LOCAL: case OP_SET_LOCAL: {
+            if (ins.b || ins.a >= fn->locals) return false;
+            int slot = map_local(t, ins.a);
+            if (slot < 0) return false;
+            if (ins.op == OP_GET_LOCAL) {
+                stack[sp++] = t->output[slot] ? t->output[slot] : (uint8_t)slot;
+            } else {
+                if (!sp) return false;
+                uint8_t value = stack[sp-1];
+                if (value < J_TEMP) {
+                    if (temp == J_SLOTS) return false;
+                    t->ops[t->nops++] = (JOp){OP_SET_LOCAL, temp, value, 0};
+                    value = temp++;
+                }
+                t->output[slot] = value;
+            }
+            break;
+        }
+        case OP_DUP:
+            if (!sp) return false;
+            stack[sp] = stack[sp-1];
+            ++sp;
+            break;
+        case OP_POP:
+            if (!sp) return false;
+            --sp;
+            break;
+        case OP_NEG: case OP_BNOT: {
+            if (!sp || temp == J_SLOTS) return false;
+            bool neg = ins.op == OP_NEG;
+            int slot = map_constant(t, neg ? 0 : -1);
+            if (slot < 0) return false;
+            uint8_t op = neg ? OP_SUB : OP_XOR;
+            t->ops[t->nops++] = (JOp){op, temp, (uint8_t)slot, stack[sp-1]};
+            stack[sp-1] = temp++;
+            break;
+        }
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD:
+        case OP_AND: case OP_OR: case OP_XOR:
+            if (sp < 2 || temp == J_SLOTS) return false;
+            if (ins.op == OP_MOD) {
+                /* Ruby floor remainder for a positive power of two. */
+                unsigned rhs = stack[sp-1];
+                if (rhs < J_LOCALS || rhs >= J_TEMP) return false;
+                int64_t d = t->constants[rhs - J_LOCALS];
+                if (d <= 0) return false;
+                if (!(d & (d - 1))) {
+                    int slot = map_constant(t, d - 1);
+                    if (slot < 0) return false;
+                    ins.op = OP_AND;
+                    stack[sp-1] = (uint8_t)slot;
+                }
+            }
+            t->ops[t->nops++] = (JOp){ins.op, temp, stack[sp-2], stack[sp-1]};
+            stack[sp-2] = temp++;
+            --sp;
+            break;
+        case OP_LT: case OP_LE: case OP_GT: case OP_GE: case OP_EQ: case OP_NE: {
+            if (sp != 2 || ++pc >= loop->tail) return false;
+            Insn jump = fn->code[pc];
+            ++t->cost;
+            if (jump.flags || jump.b || jump.a <= pc || jump.a >= fn->count)
+                return false;
+            if (jump.a <= loop->tail) {
+                if (t->branch) return false;
+                t->branch = (uint8_t)(t->nops + 1);
+                if (other) pc = jump.a - 1;
+            }
+            if (jump.op == OP_JUMP_TRUE) ins.op = invert(ins.op);
+            else if (jump.op != OP_JUMP_FALSE) return false;
+            t->ops[t->nops++] = (JOp){ins.op, 0, stack[0], stack[1]};
+            sp = 0;
+            break;
+        }
+        default: return false;
+        }
+    }
+    return !sp && j_valid(t);
+}
+
+static bool fits(const rn_State *L, size_t bytes)
+{
+    return L->stats.memory_used <= L->config.memory_limit &&
+           bytes <= L->config.memory_limit - L->stats.memory_used;
+}
+
+static void j_copy_inputs(JTrace *dst, const JTrace *src)
+{
+    dst->nlocals = src->nlocals;
+    dst->nconstants = src->nconstants;
+    memcpy(dst->local, src->local, sizeof dst->local);
+    memcpy(dst->constants, src->constants, sizeof dst->constants);
+}
+
+static bool loop_compile(rn_State *L, const Function *fn, JLoop *loop)
+{
+    JTrace *t = &loop->trace;
+    if (!lower(fn, loop, t, false)) return false;
+    if (!t->branch) return true;
+
+    /* Preserve slot numbering in the shared prefix. Each path has its own
+     * output map and cost, so unselected operations cannot overflow. */
+    JTrace other = {0};
+    j_copy_inputs(&other, t);
+    if (!lower(fn, loop, &other, true) || t->branch != other.branch ||
+        memcmp(t->ops, other.ops, t->branch * sizeof(JOp))) return false;
+    j_copy_inputs(t, &other);
+    if (!fits(L, sizeof other)) return false;
+    loop->other = rn_resize(L, NULL, 0, sizeof other);
+    if (!loop->other) return false;
+    *loop->other = other;
+    return true;
+}
+
+static JLoop *loop_lookup(rn_State *L, Function *fn, size_t header, size_t tail)
+{
+    JLoop *p = fn->jit;
+    unsigned count = 0;
+    for (; p; p = p->next) {
+        if (p->tail == tail && p->header == header) return p;
+        ++count;
+    }
+    if (count == J_CACHE || !fits(L, sizeof *p)) return NULL;
+    p = rn_resize(L, NULL, 0, sizeof *p);
+    if (p) {
+        *p = (JLoop){.header = header, .tail = tail, .next = fn->jit};
+        fn->jit = p;
+    }
+    return p;
+}
+
+void rn_jit_free(rn_State *L, Function *fn)
+{
+    while (fn->jit) {
+        JLoop *p = fn->jit;
+        fn->jit = p->next;
+        if (p->native.mem) {
+            size_t bytes = p->native.size;
+            j_release(&p->native);
+            rn_release(L, bytes);
+        }
+        if (p->other) rn_resize(L, p->other, sizeof *p->other, 0);
+        rn_resize(L, p, sizeof *p, 0);
+    }
+}
+
+bool rn_jit_loop(rn_State *L, Function *fn, size_t header, size_t tail,
+                 Value *locals, size_t nlocals, size_t *next_pc)
+{
+    if (!L->config.jit || L->status != RN_OK || !locals || header >= tail ||
+        tail - header >= J_LENGTH || tail >= fn->count ||
+        fn->code[tail].op != OP_JUMP || fn->code[tail].a != header ||
+        fn->code[tail].flags || fn->code[tail].b ||
+        L->top > RN_STACK_MAX - J_SLOTS) return false;
+    JLoop *p = loop_lookup(L, fn, header, tail);
+    if (!p) return false;
+    if (p->hits < J_HOT) {
+        if (++p->hits < J_HOT) return false;
+        if (!loop_compile(L, fn, p)) {
+            p->trace.nops = 0;
+            return false;
+        }
+        ++L->stats.jit_compiles;
+    }
+
+    const JTrace *t = &p->trace;
+    if (!t->nops) return false;
+    int64_t slots[J_SLOTS];
+    for (size_t i = 0; i < t->nlocals; ++i) {
+        size_t local = t->local[i];
+        if (local >= nlocals || locals[local].type != RN_INTEGER) return false;
+        slots[i] = locals[local].as.i;
+    }
+    for (size_t i = 0; i < t->nconstants; ++i)
+        slots[J_LOCALS + i] = t->constants[i];
+
+    /* Reserve capacity for the longer path. Charge only executed bytecodes. */
+    size_t cost = t->cost;
+    if (p->other && p->other->cost > cost) cost = p->other->cost;
+    uint64_t allowed = L->remaining / cost;
+    if (!allowed) return false;
+    size_t limit = allowed < J_BATCH ? (size_t)allowed : J_BATCH;
+    if (L->config.native_jit && !p->other && !p->tried_native) {
+        p->tried_native = true;
+        size_t bytes = j_page_size();
+        if (bytes && fits(L, bytes) && rn_reserve(L, bytes) &&
+            !j_native(&p->native, t))
+            rn_release(L, bytes);
+    }
+    ++L->stats.jit_entries;
+    if (p->native.entry) ++L->stats.jit_native_entries;
+    size_t done, spent = 0;
+    if (p->other) {
+        done = j_paths(t, p->other, slots, limit, &spent);
+    } else {
+        done = p->native.entry ? p->native.entry(slots, limit)
+                               : j_portable(t, slots, limit);
+        spent = done * cost;
+    }
+    if (done < limit) ++L->stats.jit_exits;
+    if (!done) return false;
+    if (done > limit || !rn_charge(L, spent)) return false;
+    for (size_t i = 0; i < t->nlocals; ++i)
+        if (t->output[i] || (p->other && p->other->output[i]))
+            locals[t->local[i]] = rn_int(slots[i]);
+    /* Reexecute the guard or any incomplete iteration in the interpreter. */
+    *next_pc = header;
+    return true;
+}

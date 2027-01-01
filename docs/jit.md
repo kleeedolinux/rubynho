@@ -1,0 +1,82 @@
+# Loop compilation
+
+Rubynho starts in the bytecode VM. The default JIT translates hot integer
+loops into a compact sequence of checked operations. A portable C evaluator
+runs this sequence and fuses simple counter loops with optional additive
+reductions. No executable memory is needed in this mode.
+
+The optional native backend emits machine code on little-endian LP64
+AArch64 and x86-64 systems running macOS or Linux. The host must explicitly
+enable it. For example, run the same program in all three modes.
+
+```sh
+program='i = 0; s = 0; while i < 100000; s += i * 3; i += 1; end; puts s'
+build/rubynho --no-jit --stats -e "$program"
+build/rubynho --jit --stats -e "$program"
+build/rubynho --native-jit --stats -e "$program"
+```
+
+Each prints `14999850000`. To opt into native code from C, set both
+`jit` and `native_jit` on the configuration passed to `rn_newstate`.
+The host can suspend and resume compilation and execution of existing
+traces with `rn_setjit`. The cache belongs to each function and is freed
+when the function is collected.
+
+## Coverage and counters
+
+On the 32nd taken backedge, the compiler tries to lower a loop
+with one exit comparison (`<`, `<=`, `>`, `>=`, `==`, or `!=`).
+Supported operands include signed 64-bit integer constants and locals
+in the current scope. Operations include assignment, addition,
+subtraction, multiplication, negation, bitwise operations, and remainders
+with a positive constant divisor. Sends, allocation, captured outer
+variables and other unsupported operations continue in the VM.
+
+The portable evaluator supports one additional integer comparison in
+the loop body, such as an `if` or `unless`. It compiles both paths,
+executes the common prefix once per iteration, and runs only the selected
+branch. Native mode uses the portable evaluator for these branches and
+for remainder operations whose divisors are not powers of two.
+
+Each function tracks at most eight loops, each up to 128 bytecodes
+with eight locals, eight constants and 16 temporary values.
+
+| Field from `rn_stats` | Cumulative count |
+| --- | --- |
+| `jit_compiles` | Verified traces produced |
+| `jit_entries` | Trace batches started, portable and native |
+| `jit_native_entries` | Batches actually executed by the native backend |
+| `jit_exits` | Batches ending early on a comparison or arithmetic overflow |
+
+A trace can compile but never run if a local fails its integer type check.
+A zero native entry count can also indicate unsupported hardware,
+insufficient memory, or a host policy that disallows executable mappings.
+
+## Safety boundaries
+
+The verifier checks every operation and slot reference. A temporary is
+defined once, and each output refers to a defined temporary. The native
+leaf takes only a fixed array of unboxed integers and an iteration limit.
+It has no object pointers or callbacks. It uses bounded slot offsets and
+local branches. Constants remain in data slots.
+
+Every entry checks local types and available instruction budget. Batches
+are capped at 65,536 complete iterations and at the number affordable by
+the remaining budget. For conditional loops the cap uses the longer
+path, and each successful iteration charges only the bytecodes it
+executed, including the backedge. An overflow or failed loop guard
+leaves that iteration uncommitted. The VM resumes at the loop header and handles
+the final comparison, side effects, integer promotion, or partial budget
+exactly as it would during interpretation.
+
+Native code uses one private page per loop, charged to the state memory
+limit. The page starts writable. Publication flushes the instruction cache
+and changes the mapping to read/execute before use. If publication fails,
+the portable evaluator runs. No entitlement bypass or writable/executable
+mapping is requested.
+
+Native entry relies on platform calling conventions and executable memory.
+For hosts requiring static indirect-call validation such as Clang CFI,
+or hosts disallowing generated code, compile with `-DRN_NO_NATIVE_JIT`.
+This retains portable loop compilation. Memory and instruction quotas
+limit VM work. They do not provide process isolation.
