@@ -49,6 +49,45 @@ output are identical. Each column reports the median elapsed milliseconds
 for one build, including process startup. This mode only compares the two
 Rubynho builds. To alternate between mruby and Rubynho use `PAIR_MRUBY`.
 
+## Rubynho 0.6.0 and mruby 3.4.0
+
+These are two independent runs on macOS arm64 with Apple Clang 21,
+Rubynho `-O3` and its default portable JIT. The reference engine was
+upstream mruby 3.4.0 built with the default `rake` configuration. The
+previous Rubynho build was 0.5.0 (`8dd8bff`), and the new runtime was
+0.6.0 (`1442637`). Each pair of columns reports the median elapsed time
+in milliseconds for 21 alternating trials, including startup. Compare
+within each pair since load changed between runs.
+
+```sh
+PAIR_MRUBY=/path/to/mruby REPEATS=21 make bench
+BASELINE=/path/to/rubynho-0.5.0 REPEATS=21 make bench
+```
+
+| Script | mruby | 0.6.0 vs mruby | 0.5.0 | 0.6.0 vs 0.5.0 |
+| --- | ---: | ---: | ---: | ---: |
+| startup | 9.91 | 8.74 | 4.56 | 4.58 |
+| integers | 138.18 | 10.31 | 7.68 | 7.98 |
+| branches | 184.76 | 17.54 | 11.95 | 13.53 |
+| recursion | 17.37 | 17.27 | 18.67 | 14.65 |
+| dispatch | 30.55 | 10.97 | 5.88 | 6.08 |
+| arrays | 55.38 | 10.47 | 5.38 | 5.36 |
+| gc | 19.92 | 26.49 | 20.40 | 20.11 |
+| strings | 25.79 | 35.26 | 34.25 | 27.47 |
+| polymorphic | 33.12 | 11.76 | 48.46 | 11.08 |
+| fields | 41.15 | 11.99 | 10.79 | 11.09 |
+| division | 154.02 | 18.09 | 45.17 | 18.14 |
+
+Both Rubynho builds printed the same results and charged the same work
+on all eleven scripts with the interpreter, portable JIT and native JIT
+enabled separately. The alternating receiver loop entered the portable
+compiler four times in 0.6.0. The 0.5.0 interpreter handled every iteration.
+The string workload used 265 collections in 0.6.0 and 345 in 0.5.0.
+The branch loop took 13.53 ms versus 11.95 ms in the previous build.
+Small increases also appeared in startup, integers, dispatch and fields.
+See the [host and literal benchmarks](#host-calls-and-short-lived-arrays)
+for CPU time and allocation measurements inside the embedding process.
+
 ## Rubynho 0.5.0 and mruby 3.4.0
 
 These measurements used Apple Clang 21 on macOS arm64. We compared the
@@ -210,6 +249,34 @@ Integer division keeps the last loop in the interpreter, where the VM
 specialized 35,000,003 of the 48,500,017 charged instructions. The array
 loop was slower in this sample.
 
+## Host calls and short-lived arrays
+
+These C benchmarks report process CPU time. The Ruby process benchmarks
+above use elapsed time. Each C benchmark runs 21 trials per case and
+alternates the order. The following results are from a local macOS arm64
+build of 0.6.0 with Apple Clang 21 and `-O3`.
+
+`make bench-host` calls the same Ruby method 100,000 times with a varying
+integer argument. It checks each result and verifies that the calls in
+both groups consumed the same 400,000 work units. The caller prepares
+the stack and runs a collection before timing starts.
+
+| C API | CPU per call | Collections | Increase in tracked peak |
+| --- | ---: | ---: | ---: |
+| `rn_callmethod` | 148.1 ns | 141 | 47,811 B |
+| `rn_callmethodat` | 97.8 ns | 0 | 0 B |
+
+Reusing the method symbol avoids a temporary name allocation on each send.
+The method in this test only adds one to a small integer. Ruby methods
+that create objects can still allocate and trigger collections.
+
+`make bench-literals` measures a million short-lived array literals using
+the internal VM instruction handler. It includes collection and accounting.
+At a fixed width of two, 34,175 literals required new cells. Cycling through
+lengths zero to eight required 36,664 new cells. The same harness compiled
+with 0.5.0 required 34,234 and 891,291 respectively. The new lists add
+64 bytes per state on this platform and share the existing retention limit.
+
 ## Scheduling and pauses
 
 `make bench-pauses` keeps 25,000 strings reachable, drops another 25,000
@@ -284,7 +351,7 @@ build/rubynho --stats bench/gc.rb
 build/tiny/rubynho --memory 32768 --stats bench/gc.rb
 ```
 
-In 0.5.0 the default VM peaked at 98,467 tracked bytes with 162 collections.
-The compact VM under a 32 KiB limit peaked at 28,766 bytes with 971
+In 0.6.0 the default VM peaked at 98,579 tracked bytes with 162 collections.
+The compact VM under a 32 KiB limit peaked at 28,830 bytes with 971
 collections. Smaller limits trade memory for more frequent full collections.
 These numbers exclude host allocations and process overhead.
