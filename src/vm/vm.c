@@ -10,22 +10,7 @@ static inline bool rn_vm_binary(rn_State *L, Op op, Value a, Value b, Value *out
     return rn_binary(L, op, a, b, out);
 }
 
-/* A local followed by another local or a literal and an integer operation
- * can run without building the intermediate operand pair. Fall back at the
- * first load on overflow or a type mismatch, before committing any state. */
-static inline bool integer_pair(const Function *fn, const Value *locals,
-                                size_t pc, Value *value)
-{
-    Insn right = fn->code[pc];
-    Value rhs;
-    if (right.op == OP_CONST && right.a < fn->const_count)
-        rhs = fn->constants[right.a];
-    else if (right.op == OP_GET_LOCAL && !right.b && right.a < fn->locals)
-        rhs = locals[right.a];
-    else return false;
-    return rhs.type == RN_INTEGER && !fn->code[pc+1].flags &&
-           num_small((Op)fn->code[pc+1].op, value->as.i, rhs.as.i, value);
-}
+#include "specialize.h"
 
 /* Locals live at stable addresses. Only a lexical reference crosses an
  * environment boundary. The compiler places every captured scope on heap. */
@@ -36,22 +21,6 @@ static Value *local_slot(Frame *f, Value *locals, Insn ins)
     for (unsigned depth = 1; depth < ins.b && env; ++depth)
         env = env->parent;
     return env && ins.a < env->count ? &env->values[ins.a] : NULL;
-}
-
-/* Reuse the object layer's weak dispatch cache for ordinary positional
- * sends. It is cleared on collection and method edits. Keep no pointers
- * to cache entries across calls into Ruby. */
-static const DispatchEntry *cached_method(rn_State *L, Value recv, Value key)
-{
-    if (recv.type != RN_OBJECT || !recv.as.instance || recv.as.instance->singleton ||
-        key.type != RN_SYMBOL || !key.as.str || !key.as.str->frozen)
-        return NULL;
-    const DispatchEntry *entry =
-        &L->dispatch[key.as.str->hash % (sizeof L->dispatch / sizeof *entry)];
-    if (entry->name != key.as.str || entry->klass != recv.as.instance->klass ||
-        !entry->owner || entry->method.type != RN_FUNCTION)
-        return NULL;
-    return entry;
 }
 
 /* Calls with only required parameters and no escaped locals have the
@@ -92,11 +61,15 @@ static bool invoke_cached(rn_State *L, Frame *caller, const DispatchEntry *entry
  * Resolve an existing short key without hashing a second time. Never
  * retain a slot across a call or mutation that could resize the table.
  * Long names and indexed tables use the normal metered accessors. */
-static Value *instance_slot(Value self, Value key)
+static Value *instance_slot(rn_State *L, Value self, Value key)
 {
     if (self.type != RN_OBJECT || !self.as.instance ||
         key.type != RN_SYMBOL || !key.as.str || key.as.str->len >= 64)
         return NULL;
+    if (self.as.instance->shape) {
+        Value *slot = rn_shape_slot(L, self, key.as.str);
+        if (slot) return slot;
+    }
     Hash *table = self.as.instance->ivars;
     if (!table || table->slots || table->len > 8) return NULL;
     for (size_t i = 0; i < table->len; ++i) {
@@ -178,19 +151,42 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
             if (!slot) return rn_vm_bad(L);
             if (ins.op == OP_GET_LOCAL) {
                 result = *slot;
-                /* Keep the same stack and instruction limits as dispatching
-                 * each opcode separately, including at quota boundaries. */
-                if (result.type == RN_INTEGER && fn->count - pc >= 2 &&
-                    top <= RN_STACK_MAX - 2 && L->remaining >= 2 &&
-                    integer_pair(fn, locals, pc, &result)) {
-                    if (!rn_tick(L) || !rn_tick(L)) return false;
-                    pc += 2;
+                if (result.type != RN_INTEGER || ins.b || ins.flags ||
+                    fn->count - pc < 2 || top > RN_STACK_MAX - 2 || L->remaining < 2 ||
+                    !integer_pair(fn, locals, pc, &result)) goto push;
+
+                const Insn *pair = fn->code + pc;
+                size_t left = fn->count - pc;
+                if (left >= 3 && !pair[2].flags && !pair[2].b) {
+                    const Insn next = pair[2];
+                    if (next.op == OP_SET_LOCAL && next.a < fn->locals &&
+                        left >= 4 && pair[3].op == OP_POP && !pair[3].flags &&
+                        !pair[3].b && L->remaining >= 4) {
+                        if (!special_group(L, f, pair, 4, locals + next.a, result))
+                            return false;
+                        pc += 4;
+                        continue;
+                    }
+                    if (result.type == RN_BOOL && next.a < fn->count &&
+                        (next.op == OP_JUMP_TRUE || next.op == OP_JUMP_FALSE) &&
+                        L->remaining >= 3) {
+                        if (!special_group(L, f, pair, 3, NULL, result)) return false;
+                        if (result.as.boolean == (next.op == OP_JUMP_TRUE)) {
+                            pc = next.a;
+                            if (handlers.count) rn_vm_unwind_jump(&handlers, pc);
+                        } else pc += 3;
+                        continue;
+                    }
                 }
+                if (!special_group(L, f, pair, 2, NULL, result)) return false;
+                pc += 2;
                 goto push;
             }
             if (!available) return rn_vm_bad(L);
             *slot = stack[top - 1];
-            if (pc < fn->count && fn->code[pc].op == OP_POP && L->remaining) {
+            if (pc < fn->count && fn->code[pc].op == OP_POP &&
+                !fn->code[pc].flags && !fn->code[pc].b && L->remaining) {
+                f->line = fn->code[pc].line;
                 if (!rn_tick(L)) return false;
                 --L->top;
                 ++pc;
@@ -199,7 +195,7 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
         }
         case OP_GET_IVAR: case OP_SET_IVAR:
             if (!ins.flags && ins.a < fn->const_count) {
-                Value *slot = instance_slot(f->self, fn->constants[ins.a]);
+                Value *slot = instance_slot(L, f->self, fn->constants[ins.a]);
                 if (slot) {
                     if (ins.op == OP_GET_IVAR) {
                         result = *slot;
@@ -297,9 +293,24 @@ bool rn_vm_run(rn_State *L, Frame *f, Value *locals, size_t given, Value *out)
                     L->top = pos + 1;
                     continue;
                 }
-                const DispatchEntry *entry = ins.flags ? NULL : cached_method(L, stack[pos], key);
-                if (entry) {
-                    if (!invoke_cached(L, f, entry, pos, ins.b, &result)) goto failed;
+                Value recv = stack[pos];
+                if (!ins.flags && recv.type == RN_OBJECT && recv.as.instance &&
+                    !recv.as.instance->singleton && key.type == RN_SYMBOL &&
+                    key.as.str && key.as.str->frozen) {
+                    const Class *klass = recv.as.instance->klass;
+                    size_t at = pc - 1;
+                    const CallSite *pair = rn_site_pair(L, fn, at);
+                    const DispatchEntry *entry = rn_site_lookup(pair, fn, at, klass, key.as.str);
+                    if (entry) {
+                        ++L->stats.cache_hits;
+                        if (!invoke_cached(L, f, entry, pos, ins.b, &result)) goto failed;
+                    } else {
+                        ++L->stats.cache_misses;
+                        result = rn_nil();
+                        if (!rn_send(L, recv, key.as.str, ins.b, stack + pos + 1,
+                                     rn_nil(), &result)) goto failed;
+                        rn_site_fill(L, fn, at, klass, key.as.str);
+                    }
                     stack[pos] = result;
                     L->top = pos + 1;
                     continue;

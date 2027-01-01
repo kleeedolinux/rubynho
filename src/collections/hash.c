@@ -163,7 +163,7 @@ bool rn_table_set(rn_State *L, Hash *h, String *name, Value v)
 {
     if (!name) return rn_fail(L, RN_API, "missing name");
     /* All method definitions, aliases and undefinitions use this path. */
-    memset(L->dispatch, 0, sizeof L->dispatch);
+    rn_invalidate_dispatch(L);
     return rn_hash_set(L, h, rn_obj(RN_SYMBOL, name), v);
 }
 

@@ -78,7 +78,7 @@ static bool mixin(rn_State *L, Class *owner, Class *mod)
             }
         }
     }
-    if (edits) memset(L->dispatch, 0, sizeof L->dispatch);
+    if (edits) rn_invalidate_dispatch(L);
     while (edits) {
         Edit *entry = edits;
         edits = entry->prev;
