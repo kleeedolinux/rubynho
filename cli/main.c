@@ -3,14 +3,21 @@
 #include "source.h"
 #include <inttypes.h>
 
+#define SOURCE_LIMIT (4u * 1024u * 1024u)
+#define BYTECODE_LIMIT (64u * 1024u * 1024u)
+
 static void usage(rn_Config config)
 {
     puts("Usage: rubynho [options] [-e CODE | FILE | -] [arguments...]\n"
+         "       rubynho [options] --compile OUT.rnb [-e CODE | FILE | -]\n"
+         "       rubynho [options] --bytecode IN.rnb [arguments...]\n"
          "Read source from stdin when FILE is omitted or '-'.\n"
          "Arguments after the program are available in ARGV.\n"
          "\n"
          "  -e CODE         Run an inline program\n"
-         "  -c              Check syntax without running\n"
+         "  -c              Check source or bytecode without running\n"
+         "  --compile OUT   Save bytecode to a new file without running\n"
+         "  --bytecode IN   Load trusted bytecode from a compatible build\n"
          "  --no-jit        Run only the bytecode interpreter\n"
          "  --jit           Enable portable JIT compilation\n"
          "  --native-jit    Allow native JIT where supported\n"
@@ -22,7 +29,7 @@ static void usage(rn_Config config)
          "  -v, --version   Print version\n"
          "  -h, --help      Print this help");
     printf("\nDefault limits: %" PRIu64 " steps, %zu VM bytes, %zu output bytes, depth %u.\n"
-           "Input files and stdin are limited to 4 MiB.\n",
+           "Source is limited to 4 MiB and bytecode to 64 MiB.\n",
            config.instruction_limit, config.memory_limit, config.output_limit, config.call_limit);
 }
 
@@ -44,10 +51,55 @@ static bool set_arguments(rn_State *L, int count, char **args)
 static void show_stats(rn_Stats s)
 {
     fprintf(stderr, "rubynho: instructions=%" PRIu64 " memory=%zu peak=%zu gc=%zu"
+                    " gc_steps=%" PRIu64 " gc_max_step=%" PRIu64
                     " jit_compiles=%" PRIu64 " jit_entries=%" PRIu64 " jit_exits=%" PRIu64
-                    " jit_native_entries=%" PRIu64 "\n",
+                    " jit_native_entries=%" PRIu64
+                    " cache_hits=%" PRIu64 " cache_misses=%" PRIu64
+                    " shape_count=%" PRIu64 " shape_hits=%" PRIu64
+                    " specialized_ops=%" PRIu64 "\n",
             s.instructions, s.memory_used, s.peak_memory, s.collections,
-            s.jit_compiles, s.jit_entries, s.jit_exits, s.jit_native_entries);
+            s.gc_steps, s.gc_max_step,
+            s.jit_compiles, s.jit_entries, s.jit_exits, s.jit_native_entries,
+            s.cache_hits, s.cache_misses, s.shape_count, s.shape_hits, s.specialized_ops);
+}
+
+typedef struct {
+    FILE *file;
+    size_t size;
+    int error;
+} Dump;
+
+static bool write_bytecode(void *data, const void *bytes, size_t len)
+{
+    Dump *dump = data;
+    if (len > BYTECODE_LIMIT - dump->size) {
+        dump->error = EFBIG;
+        return false;
+    }
+    errno = 0;
+    if (len && fwrite(bytes, 1, len, dump->file) != len) {
+        dump->error = errno ? errno : EIO;
+        return false;
+    }
+    dump->size += len;
+    return true;
+}
+
+static int save_bytecode(rn_State *L, const char *path)
+{
+    /* C11 exclusive creation protects the source and any previous artifact. */
+    Dump dump = {.file = fopen(path, "wbx")};
+    if (!dump.file) {
+        perror(path);
+        return 1;
+    }
+    bool ok = rn_dump(L, -1, write_bytecode, &dump);
+    errno = 0;
+    if (fclose(dump.file) != 0 && !dump.error) dump.error = errno ? errno : EIO;
+    if (ok && !dump.error) return 0;
+    fprintf(stderr, "%s: %s\n", path, dump.error ? strerror(dump.error) : rn_lasterror(L));
+    if (remove(path) != 0) perror(path);
+    return 1;
 }
 
 static int run(rn_State *L, const Options *opt)
@@ -64,17 +116,23 @@ static int run(rn_State *L, const Options *opt)
             perror(name);
             return 1;
         }
-        buffer = read_source(input, 4u * 1024u * 1024u, &len);
+        size_t limit = opt->bytecode ? BYTECODE_LIMIT : SOURCE_LIMIT;
+        buffer = read_input(input, limit, &len);
         if (!buffer) perror(name);
         if (opt->path) fclose(input);
         if (!buffer) return 1;
         source = buffer;
     }
-    rn_Status status = rn_loadbuffer(L, source, len, name);
+    rn_Status status = opt->bytecode ? rn_loadbytecode(L, source, len)
+                                    : rn_loadbuffer(L, source, len, name);
     free(buffer);
     if (status == RN_OK) {
-        if (opt->check) puts("Syntax OK");
+        if (opt->compile_to) return save_bytecode(L, opt->compile_to);
+        if (opt->check) puts(opt->bytecode ? "Bytecode OK" : "Syntax OK");
         else status = rn_pcall(L, 0);
+    } else if (opt->bytecode) {
+        fprintf(stderr, "%s: cannot load bytecode: %s\n", name, rn_lasterror(L));
+        return 1;
     }
     if (status != RN_OK) {
         if (status == RN_SYNTAX) fputs("SyntaxError: ", stderr);

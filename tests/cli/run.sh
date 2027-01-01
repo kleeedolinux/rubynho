@@ -33,4 +33,5 @@ reject() {
 here=$(dirname "$0")
 . "$here/valid.sh"
 . "$here/errors.sh"
+. "$here/bytecode.sh"
 printf '%s\n' 'CLI tests passed'

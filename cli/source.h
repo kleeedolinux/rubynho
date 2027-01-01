@@ -7,7 +7,7 @@
 #include <stdlib.h>
 
 /* The extra byte detects oversized input and holds the trailing NUL on success. */
-static char *read_source(FILE *stream, size_t limit, size_t *length)
+static char *read_input(FILE *stream, size_t limit, size_t *length)
 {
     const size_t max = limit == SIZE_MAX ? SIZE_MAX : limit + 1;
     size_t capacity = max < 4096 ? max : 4096;

@@ -7,9 +7,10 @@
 #include <string.h>
 
 typedef struct {
-    bool help, version, stats, check;
+    bool help, version, stats, check, bytecode;
     int jit; /* -1 preserves the VM default. */
     const char *code, *path; /* Both NULL for stdin. */
+    const char *compile_to;
     int first_arg;
     uint64_t steps;
     size_t memory, output, depth;
@@ -55,6 +56,22 @@ static int parse_options(Options *opt, int argc, char **argv)
             else if (strcmp(arg, "--output") == 0) opt->output = (size_t)n;
             else if (strcmp(arg, "--depth") == 0) opt->depth = (size_t)n;
             else opt->memory = (size_t)n;
+        } else if (strcmp(arg, "--compile") == 0 || strcmp(arg, "--bytecode") == 0) {
+            if (opt->compile_to) {
+                fputs("rubynho: specify only one bytecode mode\n", stderr);
+                return 0;
+            }
+            if (++i == argc || !argv[i][0] || argv[i][0] == '-') {
+                fprintf(stderr, "rubynho: %s requires a file path\n", arg);
+                return 0;
+            }
+            if (strcmp(arg, "--bytecode") == 0) {
+                opt->bytecode = true;
+                opt->path = argv[i];
+                opt->first_arg = i + 1;
+                break;
+            }
+            opt->compile_to = argv[i];
         } else if (strcmp(arg, "-e") == 0) {
             if (++i == argc) {
                 fputs("rubynho: -e requires code\n", stderr);
@@ -76,6 +93,10 @@ static int parse_options(Options *opt, int argc, char **argv)
             opt->first_arg = i + 1;
             break;
         }
+    }
+    if (opt->compile_to && (opt->check || opt->first_arg != argc)) {
+        fputs("rubynho: --compile takes source only, without -c or program arguments\n", stderr);
+        return 0;
     }
     return 1;
 }
