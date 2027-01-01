@@ -67,10 +67,22 @@ values or eight hash entries in a larger object, changes phase, sweeps
 one object or releases one excess cell in incremental mode. The root
 snapshot includes the stack, live frames, state tables, pending exception
 and unwind values. [Userdata slots](userdata.md#attaching-ruby-values-to-native-objects)
-use the same 16-value limit as arrays. The collector skips the raw C
-payload. A partially scanned array or hash can grow between
-steps. Its cursor is an index into the current
-storage, with the scan length fixed when that object was first visited.
+use the same 16-value limit as arrays. A userdata with zero slots needs
+no separate tracing step because its slot count is fixed and the raw C
+payload is opaque. Sweep still calls its finalizer. A partially scanned
+array or hash can grow between steps. Its cursor is an index into the
+current storage, with the scan length capped at the original length.
+
+While scanning a container, the collector visits newly discovered Ruby
+instances at the head of its worklist before reading another chunk.
+Their field maps need no second cursor. For example, given an array of
+distinct sprites with integer fields and a shared class already marked,
+a 32-unit step starting at the array can read 16 elements, trace those
+16 sprites, read 16 more elements and trace another 14 sprites. The
+next step resumes with two sprites pending. This spreads out the reads
+of scattered objects and keeps each instance near its first use.
+The [incremental tests](../tests/runtime/incremental.c) check work counts
+and parent cursor stability when the host grows the array mid-scan.
 
 During marking the VM preserves overwritten references. A bulk edit that
 moves entries across the cursor traces an unscanned container once before
@@ -140,9 +152,10 @@ call and total collector time for each mode.
 The `--game` workload keeps 16,384 Ruby sprites alive with host references.
 After a one-unit root snapshot, it releases one handle before each of the
 first 128 steps and runs 32-unit steps until the cycle completes. It reports
-the median over 21 cycles of each cycle's longest combined release and
-step, time spent in the releases, and total measured time including steps
-without releases. Setup, the root snapshot and the final correctness
+the median across 21 cycles for the 99th percentile and maximum combined
+release and step duration, release time, and total measured time. Each
+cycle's percentile uses nearest rank over all steps, including those
+without releases. The clock uses `CLOCK_MONOTONIC_RAW` when available. Setup, the root snapshot and the final correctness
 checks are outside those timings.
 
 The [literal benchmark](../bench/literals.c) reports new cells, peak bytes

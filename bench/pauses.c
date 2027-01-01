@@ -1,6 +1,10 @@
 /* Measure actual host call durations, including time spent in free().
  * Run on an idle machine. The collector makes no wall-clock guarantees. */
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#else
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "rubynho.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +17,11 @@ typedef struct { double longest, total; size_t steps; } Sample;
 static double clock_us(void)
 {
     struct timespec t;
+#ifdef CLOCK_MONOTONIC_RAW
+    if (clock_gettime(CLOCK_MONOTONIC_RAW, &t)) exit(1);
+#else
     if (clock_gettime(CLOCK_MONOTONIC, &t)) exit(1);
+#endif
     return t.tv_sec * 1000000.0 + t.tv_nsec / 1000.0;
 }
 
@@ -61,8 +69,10 @@ static void game(void)
 {
     enum { SPRITES = 16384, RELEASES = 128, STRIDE = SPRITES / RELEASES };
     rn_Ref *refs = malloc(sizeof(*refs) * SPRITES);
-    if (!refs) exit(1);
-    double longest[TRIALS], releases[TRIALS], total[TRIALS];
+    enum { MAX_STEPS = 100000 };
+    double *times = malloc(sizeof(*times) * MAX_STEPS);
+    if (!refs || !times) exit(1);
+    double longest[TRIALS], p99[TRIALS], releases[TRIALS], total[TRIALS];
     for (int trial = -1; trial < TRIALS; ++trial) {
         rn_Config config = rn_default_config();
         config.gc_step = WORK;
@@ -79,7 +89,7 @@ static void game(void)
         if (!rn_pop(L, 1)) exit(1);
         rn_gc(L);
         if (rn_gcstep(L, 1)) exit(1); /* start from a stable root snapshot */
-        double worst = 0, released = 0, cycle = 0;
+        double released = 0, cycle = 0;
         size_t step = 0;
         bool done;
         do {
@@ -90,9 +100,9 @@ static void game(void)
             }
             done = rn_gcstep(L, WORK);
             double elapsed = clock_us() - start;
-            if (elapsed > worst) worst = elapsed;
+            if (step >= MAX_STEPS) exit(1);
+            times[step++] = elapsed;
             cycle += elapsed;
-            if (++step > 100000) exit(1);
         } while (!done);
         if (step < RELEASES || rn_stats(L).gc_max_step > WORK) exit(1);
         rn_gc(L);
@@ -104,18 +114,23 @@ static void game(void)
         }
         rn_close(L);
         if (trial < 0) continue;
-        longest[trial] = worst;
+        qsort(times, step, sizeof *times, cmp);
+        /* Nearest rank. Sort outside the timed interval. */
+        p99[trial] = times[(99 * step - 1) / 100];
+        longest[trial] = times[step - 1];
         releases[trial] = released;
         total[trial] = cycle;
     }
+    free(times);
     free(refs);
+    qsort(p99, TRIALS, sizeof(double), cmp);
     qsort(longest, TRIALS, sizeof(double), cmp);
     qsort(releases, TRIALS, sizeof(double), cmp);
     qsort(total, TRIALS, sizeof(double), cmp);
     printf("Median of %d cycles, %d rooted sprites, %d releases, work=%d\n",
            TRIALS, SPRITES, RELEASES, WORK);
-    printf("longest=%.2f us  releases=%.2f us  total=%.2f us\n",
-           longest[TRIALS/2], releases[TRIALS/2], total[TRIALS/2]);
+    printf("p99=%.2f us  longest=%.2f us  releases=%.2f us  total=%.2f us\n",
+           p99[TRIALS/2], longest[TRIALS/2], releases[TRIALS/2], total[TRIALS/2]);
 }
 
 /* Keep the array on the API stack. Measure the same live object graph

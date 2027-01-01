@@ -115,6 +115,41 @@ static void close_during_sweep(void)
     for (int i = 0; i <= N; ++i) assert(counts[i] == 1);
 }
 
+/* The GC marks an opaque payload as a leaf. Giving each object a single
+ * Ruby slot adds exactly one unit of tracing. Both variants still sweep
+ * every userdata and invoke each destructor exactly once. */
+enum { PAYLOAD_COUNT = 32 };
+static size_t payload_steps(unsigned slots)
+{
+    unsigned counts[PAYLOAD_COUNT] = {0};
+    rn_State *L = rn_open();
+    assert(L);
+    for (int i = 0; i < PAYLOAD_COUNT; ++i) {
+        Probe *p = rn_newuserdatauv(L, sizeof *p, &probe_type, slots);
+        assert(p);
+        *p = (Probe){L, &counts[i]};
+    }
+    rn_gc(L);
+    uint64_t before = rn_stats(L).gc_steps;
+    finish_cycle(L, 1);
+    size_t steps = (size_t)(rn_stats(L).gc_steps - before);
+    for (int i = 0; i < PAYLOAD_COUNT; ++i) assert(!counts[i]);
+    assert(rn_settop(L, 0));
+    unsigned total = 0;
+    for (size_t i = 0; ; ++i) {
+        assert(i < 100000);
+        bool done = rn_gcstep(L, 7);
+        unsigned prev = total;
+        total = 0;
+        for (int j = 0; j < PAYLOAD_COUNT; ++j) total += counts[j];
+        assert(total - prev <= 7);
+        if (done) break;
+    }
+    assert(total == PAYLOAD_COUNT);
+    rn_close(L);
+    return steps;
+}
+
 static void automatic_steps(void)
 {
     rn_Config config = rn_default_config();
@@ -145,6 +180,7 @@ int main(void)
 {
     host_steps();
     close_during_sweep();
+    assert(payload_steps(1) == payload_steps(0) + PAYLOAD_COUNT);
     automatic_steps();
     return 0;
 }

@@ -73,6 +73,49 @@ static void moving_hash(void)
     rn_close(L);
 }
 
+/* A large row of instances should not build up a whole-array worklist
+ * before tracing its first fields. Count the visits instead of timing
+ * machine-dependent pauses. Keep an old edge alive across a suspended
+ * scan and resize the parent without invalidating its cursor. */
+static void sprite_batches(void)
+{
+    rn_State *L = rn_open();
+    assert(L);
+    Array *a = rn_array(L, 64);
+    assert(a && rn_push(L, rn_obj(RN_ARRAY, a)));
+    String *key = rn_symbol(L, "@tag", 4).as.str;
+    assert(key);
+    for (int i = 0; i < 64; ++i) {
+        Instance *obj = rn_alloc_obj(L, RN_OBJECT, sizeof *obj);
+        assert(obj);
+        obj->klass = L->object_class;
+        Value v = rn_obj(RN_OBJECT, obj);
+        assert(rn_array_push(L, a, v));
+        assert(rn_set_ivar(L, v, key, rn_str(L, "sprite", 6)));
+    }
+    scan_to(L, &a->obj, 16);
+    assert(!rn_gcstep(L, 7));
+    size_t visited = 0;
+    for (int i = 0; i < 16; ++i) visited += a->items[i].as.obj->scanned;
+    assert(visited == 7 && L->gc_scan == &a->obj && L->gc_index == 16);
+    assert(!a->items[16].as.obj->marked);
+    assert(!rn_gcstep(L, 9));
+    for (int i = 0; i < 16; ++i) assert(a->items[i].as.obj->scanned);
+    assert(L->gc_index == 16);
+    assert(rn_array_push(L, a, a->items[63]));
+    assert(rn_array_set(L, a, 63, rn_nil()));
+    assert(!rn_gcstep(L, 32));
+    assert(L->gc_scan == &a->obj && L->gc_index == 48 && L->gc_end == 64);
+    assert(!a->items[48].as.obj->marked);
+    finish(L);
+    Value tag;
+    assert(rn_get_ivar(L, a->items[64], key, &tag));
+    check(tag, "sprite");
+    assert(rn_stats(L).gc_max_step == 32 && rn_pop(L, 1));
+    assert(rn_gcstep(L, SIZE_MAX));
+    rn_close(L);
+}
+
 static int snapshot(rn_State *L)
 {
     rn_gc(L);
@@ -115,6 +158,7 @@ int main(void)
 {
     moving_array();
     moving_hash();
+    sprite_batches();
     script_edges();
     return 0;
 }

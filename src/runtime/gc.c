@@ -10,6 +10,8 @@ static void mark(rn_State *L, void *ptr)
     o->marked = true;
     if (o->type == RN_BIGINT) return;
     if (o->type == RN_STRING && !((String *)o)->storage) return;
+    /* Slot counts never change and opaque native bytes contain no GC edges. */
+    if (o->type == RN_USERDATA && !((Userdata *)o)->count) return;
     o->gray = L->gray;
     L->gray = o;
 }
@@ -50,6 +52,21 @@ static void gc_fields(rn_State *L, Fields *fields)
     }
 }
 
+static inline void gc_instance(rn_State *L, Obj *o)
+{
+    Instance *i = (Instance *)o;
+    mark(L, i->klass);
+    mark(L, i->singleton);
+    gc_fields(L, i->ivars);
+    if (o->size == sizeof(Enumerator) && i->klass == L->enumerator_class) {
+        Enumerator *e = (Enumerator *)o;
+        visit(L, e->source);
+        visit(L, e->stride);
+        visit(L, e->parameter);
+        mark(L, e->walk);
+    }
+}
+
 static void gc_trace(rn_State *L, Obj *o)
 {
     switch (o->type) {
@@ -87,20 +104,7 @@ static void gc_trace(rn_State *L, Obj *o)
         mark(L, c->classvars);
         break;
     }
-    case RN_OBJECT: {
-        Instance *i = (Instance *)o;
-        mark(L, i->klass);
-        mark(L, i->singleton);
-        gc_fields(L, i->ivars);
-        if (o->size == sizeof(Enumerator) && i->klass == L->enumerator_class) {
-            Enumerator *e = (Enumerator *)o;
-            visit(L, e->source);
-            visit(L, e->stride);
-            visit(L, e->parameter);
-            mark(L, e->walk);
-        }
-        break;
-    }
+    case RN_OBJECT: gc_instance(L, o); break;
     case RN_FUNCTION: {
         Function *f = (Function *)o;
         mark(L, f->name);
@@ -363,20 +367,33 @@ static bool trace_part(rn_State *L, Obj *o)
     return L->gc_index >= L->gc_end;
 }
 
-static void gc_unit(rn_State *L)
+static size_t gc_advance(rn_State *L, size_t budget)
 {
     if (L->gc_phase == RN_GC_IDLE) {
         if (!L->config.gc_step) rn_trim_spares(L, SIZE_MAX);
         mark_roots(L);
         L->gc_phase = RN_GC_MARK;
-        return;
+        return 1;
     }
     if (L->gc_phase == RN_GC_MARK) {
         /* Age out unmatched cells from the previous cycle. Never drain
          * a whole cache in the root snapshot of an incremental state. */
         if (L->spare_bytes) {
             rn_trim_spares(L, 1);
-            return;
+            return 1;
+        }
+        /* Instance fields never need the container cursor. Trace freshly
+         * discovered instances while hot, leaving an outer array or hash
+         * suspended. Each instance still costs a full work unit. */
+        if (L->gray && L->gray->type == RN_OBJECT) {
+            size_t n = 0;
+            do {
+                Obj *o = L->gray;
+                L->gray = o->gray;
+                if (!o->scanned) gc_instance(L, o);
+                o->scanned = true;
+            } while (++n < budget && L->gray && L->gray->type == RN_OBJECT);
+            return n;
         }
         if (!L->gc_scan && L->gray) {
             L->gc_scan = L->gray;
@@ -388,25 +405,31 @@ static void gc_unit(rn_State *L)
                 L->gc_scan->scanned = true;
                 L->gc_scan = NULL;
             }
-            return;
+            return 1;
         }
         rn_invalidate_dispatch(L);
         L->gc_pending = L->objects;
         L->objects = NULL;
         L->gc_phase = RN_GC_SWEEP;
-        return;
+        return 1;
     }
-    Obj *o = L->gc_pending;
-    if (o) {
-        L->gc_pending = o->next;
-        if (o->marked) {
-            o->marked = o->scanned = false;
-            o->next = L->objects;
-            L->objects = o;
-        } else reclaim(L, o, L->config.gc_step ? spare_allowance(L) : 0);
-        return;
+    /* Update both heap lists on each iteration, including before a
+     * destructor runs. The caller supplies a nonzero remaining budget. */
+    if (L->gc_pending) {
+        size_t n = 0, allowance = L->config.gc_step ? spare_allowance(L) : 0;
+        do {
+            Obj *o = L->gc_pending;
+            L->gc_pending = o->next;
+            if (o->marked) {
+                o->marked = o->scanned = false;
+                o->next = L->objects;
+                L->objects = o;
+            } else reclaim(L, o, allowance);
+        } while (++n < budget && L->gc_pending);
+        return n;
     }
     if (gc_finish(L)) L->gc_phase = RN_GC_IDLE;
+    return 1;
 }
 
 bool rn_gcstep(rn_State *L, size_t work)
@@ -415,8 +438,7 @@ bool rn_gcstep(rn_State *L, size_t work)
     if (!work) work = 64;
     size_t units = 0;
     do {
-        gc_unit(L);
-        ++units;
+        units += gc_advance(L, work - units);
     } while (L->gc_phase != RN_GC_IDLE && units < work);
     ++L->stats.gc_steps;
     if (units > L->stats.gc_max_step) L->stats.gc_max_step = units;
@@ -427,7 +449,7 @@ void rn_gc(rn_State *L)
 {
     if (!L || L->writing || L->initializing || L->finalizing) return;
     /* Finish any prior snapshot, then also free objects dropped since it. */
-    while (L->gc_phase != RN_GC_IDLE) gc_unit(L);
+    while (L->gc_phase != RN_GC_IDLE) gc_advance(L, SIZE_MAX);
     collect_heap(L, false);
 }
 
