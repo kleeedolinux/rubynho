@@ -130,17 +130,17 @@ size-minimal:
 	$(MAKE) BUILD=$(BUILD)/sizes/minimal CFLAGS="$(MINIMAL_FLAGS)" measure-minimal
 size-lto:
 	$(MAKE) BUILD=$(BUILD)/sizes/lto CFLAGS="$(MINIMAL_FLAGS) -flto" LDFLAGS="$(LDFLAGS) -Os -flto" measure-minimal
-measure-minimal: $(BUILD)/examples/minimal.o $(BUILD)/examples/precompiled.o $(LIB)
-	@set -e; for host in minimal precompiled; do \
+measure-minimal: $(BUILD)/examples/state.o $(BUILD)/examples/minimal.o $(BUILD)/examples/precompiled.o $(LIB)
+	@set -e; for host in state minimal precompiled; do \
 		$(CC) $(LDFLAGS) -o $(BUILD)/$$host $(BUILD)/examples/$$host.o $(LIB) $(LDLIBS); \
 		$(CC) $(LDFLAGS) $(DEAD_STRIP) -o $(BUILD)/$$host.dead $(BUILD)/examples/$$host.o $(LIB) $(LDLIBS); \
+		for exe in $(BUILD)/$$host $(BUILD)/$$host.dead; do \
+			$(STRIP) -o "$$exe.stripped" "$$exe"; \
+			"$$exe"; "$$exe.stripped"; \
+			wc -c "$$exe" "$$exe.stripped"; \
+		done; \
 	done
-	@set -e; for exe in $(BUILD)/minimal $(BUILD)/minimal.dead $(BUILD)/precompiled $(BUILD)/precompiled.dead; do \
-		$(STRIP) -o "$$exe.stripped" "$$exe"; \
-		"$$exe"; "$$exe.stripped"; \
-		wc -c "$$exe" "$$exe.stripped"; \
-	done
--include $(BUILD)/examples/minimal.d
+-include $(BUILD)/examples/state.d $(BUILD)/examples/minimal.d
 
 # Compile a trusted image with this build's CLI and link its bytes into a
 # separate host. A unique temporary path respects --compile's no-clobber rule.
